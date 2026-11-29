@@ -180,3 +180,44 @@ it('preserves floating point special values when executing their exported expres
 
     expect(is_nan(evaluateFloatExpression(requireExpression($exporter->export(NAN)))))->toBeTrue();
 });
+
+it('preserves float types and signed zero under restricted PCRE backtracking', function (int $limit): void {
+    $exporter = new ScalarExporter();
+    $previous = ini_set('pcre.backtrack_limit', (string) $limit);
+
+    try {
+        foreach ([[1.0, '1.0'], [0.0, '0.0'], [-0.0, '-0.0'], [1.25, '1.25']] as [$value, $expected]) {
+            $expression = requireExpression($exporter->export($value));
+
+            expect($expression)->toBe($expected)
+                ->and(pack('d', evaluateFloatExpression($expression)))->toBe(pack('d', $value));
+        }
+    } finally {
+        if ($previous !== false) {
+            ini_set('pcre.backtrack_limit', $previous);
+        }
+    }
+})->with([0, 1]);
+
+it('keeps canonical text and binary escaping under restricted PCRE backtracking', function (int $limit): void {
+    $exporter = new ScalarExporter();
+    $previous = ini_set('pcre.backtrack_limit', (string) $limit);
+
+    try {
+        foreach ([
+            ['å漢🙂', '"å漢🙂"'],
+            ["å\0漢", '"å\x00漢"'],
+            ["\xFF\x80", '"\xFF\x80"'],
+            ['', '""'],
+        ] as [$value, $expected]) {
+            $expression = requireExpression($exporter->export($value));
+
+            expect($expression)->toBe($expected)
+                ->and(evaluateExpression($expression))->toBe($value);
+        }
+    } finally {
+        if ($previous !== false) {
+            ini_set('pcre.backtrack_limit', $previous);
+        }
+    }
+})->with([0, 1]);

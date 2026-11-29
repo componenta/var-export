@@ -83,14 +83,14 @@ final readonly class ScalarExporter implements VarExportInterface
             $formatted = sprintf('%.17H', $value);
         }
 
-        return preg_match('/^-?\d+$/D', $formatted) === 1
+        return strpbrk($formatted, '.eE') === false
             ? $formatted . '.0'
             : $formatted;
     }
 
     private static function exportString(string $value): string
     {
-        if (preg_match('//u', $value) === 1) {
+        if (self::isValidUtf8($value)) {
             return '"' . strtr($value, self::TEXT_ESCAPES) . '"';
         }
 
@@ -104,5 +104,26 @@ final readonly class ScalarExporter implements VarExportInterface
         }
 
         return '"' . strtr($value, $binaryEscapes) . '"';
+    }
+
+    private static function isValidUtf8(string $value): bool
+    {
+        if (preg_match('//u', $value) === 1) {
+            return true;
+        }
+
+        if (preg_last_error() === PREG_BAD_UTF8_ERROR) {
+            return false;
+        }
+
+        // A PCRE resource limit is not evidence of invalid UTF-8.
+        // Use the native JSON encoder as an independent validation fallback.
+        try {
+            json_encode($value, JSON_THROW_ON_ERROR);
+
+            return true;
+        } catch (\JsonException) {
+            return false;
+        }
     }
 }
