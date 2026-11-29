@@ -51,3 +51,40 @@ it('does not reject a portable closure merely because its provider contains a co
         unlink($path);
     }
 });
+
+it('rejects literal defined lookups of the compiler halt offset in the source file', function (string $prefix, string $expression): void {
+    $path = createTemporaryPhpFile(
+        'componenta-halt-defined-',
+        '<?php declare(strict_types=1); ' . $prefix . 'return static fn (): bool => '
+        . $expression . '; __halt_compiler();payload',
+    );
+
+    try {
+        $original = requireClosureFile($path);
+        // The leading backslash makes defined() recognize the special
+        // constant in the provider's file on PHP 8.4.
+        expect($original())->toBeTrue()
+            ->and(fn (): string => VarExport::withDefaults()->export($original))
+            ->toThrow(ExportException::class, '__COMPILER_HALT_OFFSET__');
+    } finally {
+        unlink($path);
+    }
+})->with([
+    'global' => ['', 'defined("\\\\__COMPILER_HALT_OFFSET__")'],
+    'alias' => ['namespace ComponentaHaltDefined; use function defined as hasConstant; ', 'hasConstant("\\\\__COMPILER_HALT_OFFSET__")'],
+    'named argument' => ['', 'defined(constant_name: "\\\\__COMPILER_HALT_OFFSET__")'],
+]);
+
+it('preserves ordinary literal constant existence checks', function (): void {
+    $path = createTemporaryPhpFile(
+        'componenta-defined-portable-',
+        '<?php declare(strict_types=1); return static fn (): bool => defined("PHP_VERSION_ID");',
+    );
+
+    try {
+        $restored = evaluateClosureExpression(VarExport::withDefaults()->export(requireClosureFile($path)));
+        expect($restored())->toBeTrue();
+    } finally {
+        unlink($path);
+    }
+});

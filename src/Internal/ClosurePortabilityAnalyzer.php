@@ -71,7 +71,7 @@ final class ClosurePortabilityAnalyzer extends NodeVisitorAbstract
 
         if ($node instanceof FuncCall && $node->name instanceof Name) {
             $node->name = $this->resolveFunction($node->name, $node);
-            if (strtolower($node->name->toString()) === 'constant') {
+            if (in_array(strtolower($node->name->toString()), ['constant', 'defined'], true)) {
                 $argument = $node->args[0] ?? null;
                 if ($argument instanceof Node\Arg
                     && $argument->value instanceof String_
