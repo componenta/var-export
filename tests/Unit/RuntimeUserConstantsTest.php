@@ -79,6 +79,7 @@ it('reads the names of newly declared user constants without converting their va
 
     foreach ([
         $global . '[0] . ""',
+        '[true, false, null, ' . $global . '[0] . ""]',
         '\\' . $global . '[0] . ""',
         'UnrelatedNamespace\\' . $global . '[0] . ""',
         $namespace . '\ObjectValue . ""',
@@ -99,6 +100,8 @@ it('does not evaluate reflected expression syntax to determine whether it may ex
 })->with([
     ['new \stdClass()', true],
     ['[1, new \stdClass()]', true],
+    ['[true, false, null, new \stdClass()]', true],
+    ['[TRUE, FALSE, NULL, \stdClass::class]', true],
     ['\stdClass::class', true],
     ['[true, false, null, 1.5, -2]', false],
     ['"new \stdClass()"', false],

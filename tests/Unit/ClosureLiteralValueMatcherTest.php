@@ -100,3 +100,23 @@ it('compares metadata by type order and floating point representation', function
     'equal nested values' => [[['value' => NAN]], [['value' => NAN]], true],
     'empty arrays' => [[], [], true],
 ]);
+
+it('treats distinct NaN payloads as the same literal metadata value', function (): void {
+    // Network-order binary64 quiet NaNs, with two different payloads.
+    $firstBits = "\x7f\xf8\x00\x00\x00\x00\x00\x01";
+    $secondBits = "\x7f\xf8\x00\x00\x00\x00\x00\x02";
+    $first = unpack('Evalue', $firstBits);
+    $second = unpack('Evalue', $secondBits);
+    $a = $first === false ? null : $first['value'];
+    $b = $second === false ? null : $second['value'];
+    if (!is_float($a) || !is_float($b)) {
+        throw new LogicException('Expected binary64 NaN values.');
+    }
+
+    expect(is_nan($a))->toBeTrue()
+        ->and(is_nan($b))->toBeTrue()
+        ->and(pack('E', $a))->toBe($firstBits)
+        ->and(pack('E', $b))->toBe($secondBits)
+        ->and(ClosureLiteralValueMatcher::sameValue($a, $b))->toBeTrue()
+        ->and(ClosureLiteralValueMatcher::sameValue([$b], [$a]))->toBeTrue();
+});
