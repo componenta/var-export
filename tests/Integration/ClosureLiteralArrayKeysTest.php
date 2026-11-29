@@ -42,6 +42,10 @@ it('preserves losslessly normalized array keys in parameter defaults and attribu
     'integral float keys' => ['[1.0 => "positive", -2.0 => "negative", -0.0 => "zero"]', [1 => 'positive', -2 => 'negative', 0 => 'zero']],
     'overlapping normalized keys' => ['[true => "first", 1.0 => "last", null => "empty"]', [1 => 'last', '' => 'empty']],
     'nested normalized keys' => ['[false => [null => [2.0 => "nested"]]]', [0 => ['' => [2 => 'nested']]]],
+    'minimum integral float key' => [
+        '[' . sprintf('%.17H', (float) PHP_INT_MIN) . ' => "minimum"]',
+        [PHP_INT_MIN => 'minimum'],
+    ],
     'append after a negative key' => ['[-2.0 => "first", "next"]', [-2 => 'first', -1 => 'next']],
     'numeric and nonnumeric string keys' => ['["1" => "integer", "01" => "string"]', [1 => 'integer', '01' => 'string']],
 ]);
@@ -64,4 +68,6 @@ it('rejects changed source defaults that require lossy float key conversion with
 })->with([
     'fractional key' => ['[1.5 => "value"]'],
     'out-of-range key' => ['[1e30 => "value"]'],
+    'negative out-of-range key' => ['[-1e30 => "value"]'],
+    'exclusive upper boundary' => ['[' . sprintf('%.17H', -(float) PHP_INT_MIN) . ' => "value"]'],
 ]);

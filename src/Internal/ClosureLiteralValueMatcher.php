@@ -83,8 +83,16 @@ final class ClosureLiteralValueMatcher
                 $index = '';
             } elseif (is_bool($index)) {
                 $index = (int) $index;
-            } elseif (is_float($index) && is_finite($index) && (float) (int) $index === $index) {
-                // Only lossless integer conversion is free of PHP diagnostics.
+            } elseif (
+                is_float($index)
+                && is_finite($index)
+                && $index >= (float) PHP_INT_MIN
+                && $index < -(float) PHP_INT_MIN
+                && floor($index) === $index
+            ) {
+                // Check the range before casting: PHP 8.5 warns on overflow.
+                // The upper bound is exclusive because PHP_INT_MAX rounds up
+                // to 2^63 when converted to a float on a 64-bit host.
                 $index = (int) $index;
             }
 
