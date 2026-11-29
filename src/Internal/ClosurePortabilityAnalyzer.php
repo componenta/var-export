@@ -24,7 +24,7 @@ use ReflectionFunction;
 
 final class ClosurePortabilityAnalyzer extends NodeVisitorAbstract
 {
-    /** @var array<string, mixed>|null */
+    /** @var array<string, true>|null */
     private ?array $userConstants = null;
 
     public function __construct(
@@ -147,9 +147,9 @@ final class ClosurePortabilityAnalyzer extends NodeVisitorAbstract
             );
         }
 
-        $this->userConstants ??= get_defined_constants(true)['user'] ?? [];
+        $this->userConstants ??= RuntimeUserConstants::names();
 
-        if (array_key_exists($resolved, $this->userConstants)) {
+        if (RuntimeUserConstants::contains($this->userConstants, $resolved)) {
             throw $this->failure(
                 sprintf('runtime user-defined constant "%s" is not portable', $resolved),
                 $node,

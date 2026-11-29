@@ -135,8 +135,26 @@ final class ClosureLiteralValueMatcher
 
     public static function reflectionExpressionMayExecute(string $expression): bool
     {
+        $userConstants = null;
         foreach (\PhpToken::tokenize('<?php ' . $expression) as $token) {
             if ($token->is([T_NEW, T_DOUBLE_COLON])) {
+                return true;
+            }
+
+            if (!$token->is([T_STRING, T_NAME_QUALIFIED, T_NAME_FULLY_QUALIFIED, T_NAME_RELATIVE])) {
+                continue;
+            }
+
+            if (in_array(strtolower($token->text), ['true', 'false', 'null'], true)) {
+                continue;
+            }
+
+            // Global user constants can contain objects, including objects
+            // inside arrays. Evaluating an expression with such a constant can
+            // invoke user code (e.g. __toString) without new or class access.
+            // Inspect names only, never evaluate the reflected expression.
+            $userConstants ??= RuntimeUserConstants::names();
+            if (RuntimeUserConstants::mayResolveToUserConstant($userConstants, $token->text)) {
                 return true;
             }
         }

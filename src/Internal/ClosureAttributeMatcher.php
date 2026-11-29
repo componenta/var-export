@@ -157,6 +157,12 @@ final class ClosureAttributeMatcher
             return null;
         }
 
-        return $matches[1];
+        return array_map(
+            // Reflection renders named arguments as "name = value". Strip
+            // the label: it is not a reference to a constant.
+            static fn (string $syntax): string => preg_replace('/^[a-zA-Z_\x80-\xff][a-zA-Z0-9_\x80-\xff]* = /', '', $syntax)
+                ?? $syntax,
+            $matches[1],
+        );
     }
 }

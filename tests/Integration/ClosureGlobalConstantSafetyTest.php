@@ -1,0 +1,93 @@
+<?php
+
+declare(strict_types=1);
+
+namespace Componenta\VarExport\Tests\Integration;
+
+use LogicException;
+
+use function Componenta\VarExport\Tests\Support\createTemporaryPhpFile;
+
+it('rejects stale defaults and attribute arguments without invoking conversions on global constant objects', function (
+    string $location,
+    string $lookup,
+): void {
+    // PHP constants cannot be undefined. Use an isolated PHP process so
+    // these object-valued constants never leak into another test.
+    $runner = createTemporaryPhpFile(
+        'componenta-global-constant-runner-',
+        '<?php declare(strict_types=1); require '
+        . var_export(dirname(__DIR__, 2) . '/vendor/autoload.php', true) . '; '
+        . '$location = ' . var_export($location, true) . '; $lookup = ' . var_export($lookup, true) . '; '
+        . <<<'PHP'
+class ConstantConversionProbe {
+    public static int $calls = 0;
+    public function __toString(): string {
+        ++self::$calls;
+        return 'converted';
+    }
+}
+define('COMPONENTA_OBJECT', new ConstantConversionProbe());
+define('ComponentaConstantNs\LOCAL_OBJECT', new ConstantConversionProbe());
+define('ComponentaConstantNs\LOCAL_ARRAY', [new ConstantConversionProbe()]);
+$expression = match ($lookup) {
+    'global fallback' => "COMPONENTA_OBJECT . ''",
+    'qualified global' => "\COMPONENTA_OBJECT . ''",
+    'local case variant' => "\componentaconstantns\LOCAL_OBJECT . ''",
+    'nested array' => "LOCAL_ARRAY[0] . ''",
+    default => throw new LogicException('Unknown lookup'),
+};
+$attribute = '\Componenta\VarExport\Tests\Fixture\ClosurePayloadAttribute';
+$source = static fn (string $value): string => '<?php declare(strict_types=1); namespace ComponentaConstantNs; '
+    . match ($location) {
+        'default' => 'return static fn (string $value = ' . $value . '): int => 42;',
+        'attribute' => 'return #[' . $attribute . '(' . $value . ')] static fn (): int => 42;',
+        'parameter attribute' => 'return static fn (#[' . $attribute . '(value: ' . $value . ')] string $value): int => 42;',
+        default => throw new LogicException('Unknown location'),
+    };
+$provider = tempnam(sys_get_temp_dir(), 'componenta-constant-provider-');
+try {
+    file_put_contents($provider, $source($expression));
+    $original = require $provider;
+    file_put_contents($provider, $source("'converted'"));
+    $exporter = \Componenta\VarExport\VarExport::withDefaults();
+    try {
+        $exporter->export($original);
+        echo 'accepted';
+    } catch (\Componenta\VarExport\Exception\ExportException $e) {
+        echo 'rejected';
+    }
+    echo ':', ConstantConversionProbe::$calls;
+    $current = require $provider;
+    $expression = $exporter->export($current);
+    $restored = eval('declare(strict_types=1); return ' . $expression . ';');
+    echo ':', $restored('converted');
+} finally {
+    unlink($provider);
+}
+PHP,
+    );
+
+    try {
+        $process = proc_open([PHP_BINARY, $runner], [1 => ['pipe', 'w'], 2 => ['pipe', 'w']], $pipes);
+        if (!is_resource($process)) {
+            throw new LogicException('Unable to start the PHP metadata safety test.');
+        }
+
+        try {
+            $stdout = stream_get_contents($pipes[1]);
+            $stderr = stream_get_contents($pipes[2]);
+        } finally {
+            fclose($pipes[1]);
+            fclose($pipes[2]);
+            $status = proc_close($process);
+        }
+
+        expect($status)->toBe(0)
+            ->and($stderr)->toBe('')
+            ->and($stdout)->toBe('rejected:0:42');
+    } finally {
+        unlink($runner);
+    }
+})->with(['default', 'attribute', 'parameter attribute'])
+    ->with(['global fallback', 'qualified global', 'local case variant', 'nested array']);
