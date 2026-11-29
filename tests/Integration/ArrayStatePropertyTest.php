@@ -22,7 +22,7 @@ function observeAppend(array $value): array
         $value[] = 'appended';
 
         return [true, $value];
-    } catch (Error) {
+    } catch (Error) { // @phpstan-ignore catch.neverThrown (Appending after PHP_INT_MAX throws at runtime.)
         return [false, $value];
     }
 }
@@ -50,7 +50,7 @@ it('preserves array contents pointer and append behavior or rejects a nonportabl
                 case 3:
                     try {
                         $source[] = $step;
-                    } catch (Error) {
+                    } catch (Error) { // @phpstan-ignore catch.neverThrown (Appending after PHP_INT_MAX throws at runtime.)
                         // A saturated integer index is a valid state to test.
                     }
                     break;
