@@ -74,6 +74,17 @@ final class ArrayExporter implements ContextualExporterInterface, VarExportAware
             throw ExportException::arrayAppendIndex($context->path);
         }
 
+        // With no integer keys, an immediate append at zero cannot distinguish
+        // the native uninitialized index from an explicit zero left by a
+        // removed integer key. A negative insertion exposes the difference.
+        if ($literalIndex === 0 && !array_key_exists(-1, $array)) {
+            $probe = $array;
+            $probe[-2] = null;
+            if ($this->nextAppendIndex($probe) !== -1) {
+                throw ExportException::arrayAppendIndex($context->path);
+            }
+        }
+
         if ($array === []) {
             return '[]';
         }

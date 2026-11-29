@@ -28,6 +28,17 @@ function observeAppend(array $value): array
     }
 }
 
+/**
+ * @param array<mixed> $value
+ * @return array{bool, array<mixed>}
+ */
+function observeAppendAfterNegativeKey(array $value): array
+{
+    $value[-2] = 'negative';
+
+    return observeAppend($value);
+}
+
 it('preserves array contents pointer and append behavior or rejects a nonportable state', function (): void {
     $random = new Randomizer(new Mt19937(314159));
     $exporter = VarExport::withDefaults();
@@ -85,7 +96,10 @@ it('preserves array contents pointer and append behavior or rejects a nonportabl
         $pointer = key($source);
         $current = current($source);
         $append = observeAppend($source);
-        $portable = key($literal) === $pointer && observeAppend($literal) === $append;
+        $negativeAppend = observeAppendAfterNegativeKey($source);
+        $portable = key($literal) === $pointer
+            && observeAppend($literal) === $append
+            && observeAppendAfterNegativeKey($literal) === $negativeAppend;
 
         if (!$portable) {
             expect(fn (): string => $exporter->export($source))->toThrow(ExportException::class);
@@ -98,6 +112,7 @@ it('preserves array contents pointer and append behavior or rejects a nonportabl
                 ->and(key($restored))->toBe($pointer)
                 ->and(current($restored))->toBe($current)
                 ->and(observeAppend($restored))->toBe($append)
+                ->and(observeAppendAfterNegativeKey($restored))->toBe($negativeAppend)
                 ->and($exporter->export($source))->toBe($expression);
             ++$accepted;
         }
@@ -105,7 +120,8 @@ it('preserves array contents pointer and append behavior or rejects a nonportabl
         expect($source)->toBe($before)
             ->and(key($source))->toBe($pointer)
             ->and(current($source))->toBe($current)
-            ->and(observeAppend($source))->toBe($append);
+            ->and(observeAppend($source))->toBe($append)
+            ->and(observeAppendAfterNegativeKey($source))->toBe($negativeAppend);
     }
 
     expect($accepted)->toBeGreaterThan(0)
@@ -157,3 +173,57 @@ it('checks native append behavior when popping the key immediately below an occu
         ->and(key($source))->toBe($pointer)
         ->and(observeAppend($source))->toBe($append);
 })->with(['root', 'nested', 'capture']);
+
+it('rejects a hidden zero append index after the last integer key was removed', function (
+    string $mode,
+    bool $keepStringKey,
+): void {
+    if ($keepStringKey) {
+        $source = ['key' => 'kept', -1 => 'removed'];
+        unset($source[-1]);
+        $literal = ['key' => 'kept'];
+    } else {
+        $source = ['removed'];
+        array_pop($source);
+        $literal = [];
+    }
+
+    $pointer = key($source);
+    $append = observeAppend($source);
+    $negativeAppend = observeAppendAfterNegativeKey($source);
+    expect($source)->toBe($literal)
+        ->and($append)->toBe(observeAppend($literal))
+        ->and($negativeAppend)->not->toBe(observeAppendAfterNegativeKey($literal));
+
+    $exporter = VarExport::withDefaults();
+    $value = match ($mode) {
+        'root' => $source,
+        'nested' => ['array' => $source],
+        'capture' => static function () use ($source): array {
+            return $source;
+        },
+        default => throw new \LogicException('Unknown test mode.'),
+    };
+
+    expect(fn (): string => $exporter->export($value))
+        ->toThrow(ExportException::class, 'next append index');
+
+    expect($source)->toBe($literal)
+        ->and(key($source))->toBe($pointer)
+        ->and(observeAppend($source))->toBe($append)
+        ->and(observeAppendAfterNegativeKey($source))->toBe($negativeAppend);
+})->with(['root', 'nested', 'capture'])->with([false, true]);
+
+/** @param array<mixed> $source */
+it('preserves negative insertion behavior of fresh portable arrays', function (array $source): void {
+    $exporter = VarExport::withDefaults();
+    $restored = evaluateArrayExpression($exporter->export($source));
+
+    expect($restored)->toBe($source)
+        ->and(observeAppend($restored))->toBe(observeAppend($source))
+        ->and(observeAppendAfterNegativeKey($restored))->toBe(observeAppendAfterNegativeKey($source));
+})->with([
+    'empty' => [[]],
+    'string keys' => [['key' => 'kept']],
+    'existing negative key' => [[-1 => 'kept']],
+]);
