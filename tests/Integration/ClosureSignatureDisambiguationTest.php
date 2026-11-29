@@ -339,3 +339,89 @@ it('distinguishes required parameter counts and named argument contracts', funct
         unlink($path);
     }
 });
+
+it('rejects same-line closure candidates whose folded defaults have the same reflected constant name', function (string $folded): void {
+    $class = 'ComponentaFoldedDefault' . bin2hex(random_bytes(8));
+    $constant = $class . '::VALUE';
+    $path = createTemporaryPhpFile(
+        'componenta-folded-constant-default-',
+        '<?php declare(strict_types=1); class ' . $class . ' { public const int VALUE = 42; }'
+        . ' return [static fn ($value = ' . str_replace('{class}', $class, $folded) . '): int => 11,'
+        . ' static fn ($value = ' . $constant . '): int => 22];',
+    );
+
+    try {
+        [$first, $second] = requireSignatureClosurePair($path);
+        $firstReflection = new ReflectionFunction($first);
+        $secondReflection = new ReflectionFunction($second);
+        $firstParameter = $firstReflection->getParameters()[0];
+        $secondParameter = $secondReflection->getParameters()[0];
+
+        // The native runtime cannot distinguish these source expressions
+        // through the reflected default constant name.
+        expect($firstReflection->getStartLine())->toBe($secondReflection->getStartLine())
+            ->and($firstReflection->getEndLine())->toBe($secondReflection->getEndLine())
+            ->and($firstParameter->isDefaultValueConstant())->toBeTrue()
+            ->and($secondParameter->isDefaultValueConstant())->toBeTrue()
+            ->and($firstParameter->getDefaultValueConstantName())->toBe($constant)
+            ->and($secondParameter->getDefaultValueConstantName())->toBe($constant)
+            ->and($first())->toBe(11)
+            ->and($second())->toBe(22);
+
+        $exporter = VarExport::withDefaults();
+        expect(fn (): string => $exporter->export($first))->toThrow(ExportException::class, 'ambiguous')
+            ->and(fn (): string => $exporter->export($second))->toThrow(ExportException::class, 'ambiguous');
+    } finally {
+        unlink($path);
+    }
+})->with([
+    'dynamic constant name' => ["{class}::{'VALUE'}"],
+    'folded dynamic constant name' => ["{class}::{'VAL' . 'UE'}"],
+    'dynamic class name' => ["('{class}')::VALUE"],
+    'true ternary' => ['true ? {class}::VALUE : 0'],
+    'false ternary' => ['false ? 0 : {class}::VALUE'],
+    'null coalesce' => ['null ?? {class}::VALUE'],
+]);
+
+it('rules out an unverifiable folded default candidate through a different parameter default', function (): void {
+    $class = 'ComponentaIndependentConstant' . bin2hex(random_bytes(8));
+    $path = createTemporaryPhpFile(
+        'componenta-folded-constant-independent-',
+        '<?php declare(strict_types=1); class ' . $class . ' { public const int VALUE = 42; }'
+        . ' return [static fn ($value = true ? ' . $class . '::VALUE : 0, int $marker = 1): int => 11,'
+        . ' static fn ($value = ' . $class . '::VALUE, int $marker = 2): int => 22];',
+    );
+
+    try {
+        [$first, $second] = requireSignatureClosurePair($path);
+        $exporter = VarExport::withDefaults();
+
+        expect($first())->toBe(11)
+            ->and($second())->toBe(22)
+            ->and(evaluateClosureExpression($exporter->export($second))())->toBe(22)
+            ->and(fn (): string => $exporter->export($first))->toThrow(ExportException::class, 'cannot be verified');
+    } finally {
+        unlink($path);
+    }
+});
+
+it('distinguishes a direct constant default from a literal or object construction on the same line', function (string $other): void {
+    $class = 'ComponentaDirectConstant' . bin2hex(random_bytes(8));
+    $path = createTemporaryPhpFile(
+        'componenta-direct-constant-default-',
+        '<?php declare(strict_types=1); class ' . $class . ' { public const int VALUE = 42; }'
+        . ' return [static fn ($value = ' . $other . '): int => 11,'
+        . ' static fn ($value = ' . $class . '::VALUE): int => 22];',
+    );
+
+    try {
+        [, $second] = requireSignatureClosurePair($path);
+        expect(evaluateClosureExpression(VarExport::withDefaults()->export($second))())->toBe(22);
+    } finally {
+        unlink($path);
+    }
+})->with([
+    'literal integer' => ['42'],
+    'literal array' => ['[42]'],
+    'object construction' => ['new \stdClass()'],
+]);
