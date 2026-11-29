@@ -49,6 +49,11 @@ final readonly class ClosureSourceSnapshot
         return $this->source === $source;
     }
 
+    public function sourceByteLength(): int
+    {
+        return strlen($this->source);
+    }
+
     /** @return list<ClosureNode|ArrowFunction> */
     public function candidatesAt(int $startLine, int $endLine): array
     {

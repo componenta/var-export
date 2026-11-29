@@ -24,17 +24,13 @@ use Throwable;
 /** @internal */
 final class ClosureSourceResolver
 {
-    private const int MAX_CACHED_FILES = 4;
-    private const int MAX_CACHED_SOURCE_BYTES = 262144;
-
     private readonly ClosureMetadataMatcher $matcher;
-
-    /** @var array<string, ClosureSourceSnapshot> */
-    private array $cache = [];
+    private readonly ClosureSourceCache $cache;
 
     public function __construct()
     {
         $this->matcher = new ClosureMetadataMatcher();
+        $this->cache = new ClosureSourceCache();
     }
 
     /** @return array{ClosureNode|ArrowFunction, bool} */
@@ -138,11 +134,8 @@ final class ClosureSourceResolver
 
     private function snapshot(string $filename, string $source, int $startLine): ClosureSourceSnapshot
     {
-        $cached = $this->cache[$filename] ?? null;
-        unset($this->cache[$filename]);
-        if ($cached !== null && $cached->matchesSource($source)) {
-            $this->cache[$filename] = $cached;
-
+        $cached = $this->cache->find($filename, $source);
+        if ($cached !== null) {
             return $cached;
         }
 
@@ -182,13 +175,7 @@ final class ClosureSourceResolver
 
         $statements = (new NodeTraverser(new ParentConnectingVisitor()))->traverse($statements);
         $snapshot = new ClosureSourceSnapshot($source, $statements, $parser->getTokens());
-        if (strlen($source) <= self::MAX_CACHED_SOURCE_BYTES) {
-            if (count($this->cache) >= self::MAX_CACHED_FILES) {
-                array_shift($this->cache);
-            }
-
-            $this->cache[$filename] = $snapshot;
-        }
+        $this->cache->store($filename, $snapshot);
 
         return $snapshot;
     }
