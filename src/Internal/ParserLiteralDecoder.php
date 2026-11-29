@@ -27,10 +27,7 @@ final class ParserLiteralDecoder
                     return $parser->parse($source);
                 } catch (TypeError $error) {
                     // Do not retry ordinary parser errors or unrelated TypeErrors.
-                    if (!str_starts_with(
-                        $error->getMessage(),
-                        'PhpParser\\Node\\Scalar\\String_::parseEscapeSequences():',
-                    )) {
+                    if ($error->getMessage() !== 'PhpParser\\Node\\Scalar\\String_::parseEscapeSequences(): Return value must be of type string, null returned') {
                         throw $error;
                     }
 
