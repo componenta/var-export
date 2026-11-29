@@ -325,11 +325,15 @@ it('distinguishes required parameter counts and named argument contracts', funct
         $first = evaluateClosureExpression($exporter->export($originalFirst));
         $second = evaluateClosureExpression($exporter->export($originalSecond));
 
-        expect($first(first: 3))->toBe(5)
-            ->and($second(second: 3))->toBe(6)
+        $firstReflection = new ReflectionFunction($first);
+        $secondReflection = new ReflectionFunction($second);
+        // invokeArgs() preserves associative keys as named arguments. The
+        // parameter names of evaluated expressions are not statically known.
+        expect($firstReflection->invokeArgs(['first' => 3]))->toBe(5)
+            ->and($secondReflection->invokeArgs(['second' => 3]))->toBe(6)
             ->and($second())->toBe(2)
-            ->and((new ReflectionFunction($first))->getNumberOfRequiredParameters())->toBe(1)
-            ->and((new ReflectionFunction($second))->getNumberOfRequiredParameters())->toBe(0)
+            ->and($firstReflection->getNumberOfRequiredParameters())->toBe(1)
+            ->and($secondReflection->getNumberOfRequiredParameters())->toBe(0)
             ->and(static fn () => $first())->toThrow(\ArgumentCountError::class);
     } finally {
         unlink($path);
