@@ -50,10 +50,6 @@ final class ClosureExpressionBuilder
     public function __construct()
     {
         $this->inliner = new UseVariableInliner();
-        $this->printer = new PrettyPrinter([
-            'indent' => '    ',
-            'phpVersion' => PhpVersion::getHostVersion(),
-        ]);
     }
 
     public function build(
@@ -74,7 +70,12 @@ final class ClosureExpressionBuilder
         $node = $this->restoreRuntimeScope($node, $reflection);
         $node = $this->guardStrictTypes($node, $sourceUsesStrictTypes);
 
-        return $this->printer->prettyPrintExpr($node);
+        $printer = $this->printer ??= new PrettyPrinter([
+            'indent' => '    ',
+            'phpVersion' => PhpVersion::getHostVersion(),
+        ]);
+
+        return $printer->prettyPrintExpr($node);
     }
 
     private function guardStrictTypes(Node\Expr $node, bool $sourceUsesStrictTypes): Node\Expr
