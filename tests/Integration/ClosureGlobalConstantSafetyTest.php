@@ -7,6 +7,7 @@ namespace Componenta\VarExport\Tests\Integration;
 use Componenta\VarExport\Exception\ExportException;
 use Componenta\VarExport\Tests\Fixture\ClosurePayloadAttribute;
 use Componenta\VarExport\VarExport;
+use LogicException;
 use ReflectionFunction;
 use Symfony\Component\Process\Process;
 
