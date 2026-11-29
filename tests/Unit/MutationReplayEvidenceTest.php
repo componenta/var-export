@@ -10,14 +10,14 @@ use RuntimeException;
 
 it('accepts a complete clean report regardless of the order of its test cases', function (): void {
     $baseline = MutationReplayEvidence::read(<<<'XML'
-<testsuites><testsuite>
+<testsuites><testsuite tests="3" failures="0" errors="0" skipped="1">
     <testcase class="FirstTest" name="one"/>
     <testcase class="SecondTest" name="two"/>
     <testcase class="SecondTest" name="optional"><skipped/></testcase>
 </testsuite></testsuites>
 XML);
     $reordered = MutationReplayEvidence::read(<<<'XML'
-<testsuites><testsuite>
+<testsuites><testsuite tests="3" failures="0" errors="0" skipped="1">
     <testcase class="SecondTest" name="optional"><skipped/></testcase>
     <testcase class="SecondTest" name="two"/>
     <testcase class="FirstTest" name="one"/>
@@ -38,11 +38,20 @@ it('counts only a failure of a previously passing test as a confirmed detection'
     string $expected,
 ): void {
     $baseline = MutationReplayEvidence::read(
-        '<testsuites><testsuite><testcase class="Example" name="one"/>'
+        '<testsuites><testsuite tests="3" failures="0" errors="0" skipped="1"><testcase class="Example" name="one"/>'
         . '<testcase class="Example" name="two"/><testcase class="Example" name="optional"><skipped/></testcase>'
         . '</testsuite></testsuites>',
     );
-    $cases = MutationReplayEvidence::read('<testsuites><testsuite>' . $report . '</testsuite></testsuites>');
+    // Each fixture supplies complete executed-case totals, as PHPUnit does
+    // after bail. Outcome classification is independent of counter parsing.
+    $cases = MutationReplayEvidence::read(sprintf(
+        '<testsuites><testsuite tests="%d" failures="%d" errors="%d" skipped="%d">%s</testsuite></testsuites>',
+        substr_count($report, '<testcase '),
+        substr_count($report, '<failure'),
+        substr_count($report, '<error'),
+        substr_count($report, '<skipped'),
+        $report,
+    ));
 
     expect($baseline)->not->toBeNull()
         ->and(MutationReplayEvidence::classify($exitCode, $cases, $baseline))->toBe($expected);
@@ -72,9 +81,10 @@ it('rejects malformed, duplicate or incomplete report entries', function (string
     'no cases' => ['<testsuites/>'],
     'unexpected root' => ['<anything><testcase class="A" name="one"/></anything>'],
     'doctype' => ['<!DOCTYPE testsuites><testsuites><testcase class="A" name="one"/></testsuites>'],
-    'missing class' => ['<testsuites><testcase name="one"/></testsuites>'],
-    'duplicate' => ['<testsuites><testcase class="A" name="one"/><testcase class="A" name="one"/></testsuites>'],
-    'conflicting outcomes' => ['<testsuites><testcase class="A" name="one"><failure/><skipped/></testcase></testsuites>'],
+    'case outside suite' => ['<testsuites><testcase class="A" name="one"/></testsuites>'],
+    'missing class' => ['<testsuites><testsuite tests="1" failures="0" errors="0" skipped="0"><testcase name="one"/></testsuite></testsuites>'],
+    'duplicate' => ['<testsuites><testsuite tests="2" failures="0" errors="0" skipped="0"><testcase class="A" name="one"/><testcase class="A" name="one"/></testsuite></testsuites>'],
+    'conflicting outcomes' => ['<testsuites><testsuite tests="1" failures="1" errors="0" skipped="1"><testcase class="A" name="one"><failure/><skipped/></testcase></testsuite></testsuites>'],
 ]);
 
 it('does not accept a failed or entirely skipped baseline', function (): void {
@@ -194,3 +204,42 @@ it('rejects old inventories and invalid environment hashes', function (?string $
     expect(fn (): array => MutationInventory::parse(json_encode($manifest, JSON_THROW_ON_ERROR)))
         ->toThrow(RuntimeException::class, 'Invalid or incomplete mutation inventory');
 })->with([null, '', str_repeat('z', 64), str_repeat('a', 63)]);
+
+it('validates the actual executed counts in nested JUnit suites', function (): void {
+    $report = <<<'XML'
+<testsuites>
+  <testsuite tests="3" failures="1" errors="0" skipped="1">
+    <testsuite tests="1" failures="0" errors="0" skipped="0">
+      <testcase class="FirstTest" name="pass"/>
+    </testsuite>
+    <testsuite tests="2" failures="1" errors="0" skipped="1">
+      <testcase class="SecondTest" name="failure"><failure/></testcase>
+      <testcase class="SecondTest" name="optional"><skipped/></testcase>
+    </testsuite>
+  </testsuite>
+</testsuites>
+XML;
+
+    expect(MutationReplayEvidence::read($report))->toBe([
+        'FirstTest::pass' => 'passed',
+        'SecondTest::failure' => 'failure',
+        'SecondTest::optional' => 'skipped',
+    ])->and(MutationReplayEvidence::read(str_replace('tests="3"', 'tests="4"', $report)))->toBeNull()
+        ->and(MutationReplayEvidence::read(str_replace('tests="2"', 'tests="1"', $report)))->toBeNull()
+        ->and(MutationReplayEvidence::read(str_replace('failures="1"', 'failures="0"', $report)))->toBeNull()
+        ->and(MutationReplayEvidence::read(str_replace('errors="0"', 'errors="1"', $report)))->toBeNull()
+        ->and(MutationReplayEvidence::read(str_replace('skipped="1"', 'skipped="0"', $report)))->toBeNull()
+        ->and(MutationReplayEvidence::read(str_replace(' errors="0"', '', $report)))->toBeNull()
+        ->and(MutationReplayEvidence::read(str_replace('<testsuites>', '<testsuites tests="2">', $report)))->toBeNull();
+});
+
+it('does not accept a report claiming an absent failed test as evidence', function (): void {
+    $report = '<testsuites><testsuite tests="2" failures="1" errors="0" skipped="0">'
+        . '<testcase class="Example" name="one"><failure/></testcase></testsuite></testsuites>';
+
+    expect(MutationReplayEvidence::read($report))->toBeNull()
+        ->and(MutationReplayEvidence::classify(1, MutationReplayEvidence::read($report), [
+            'Example::one' => 'passed',
+            'Example::two' => 'passed',
+        ]))->toBe('unverified');
+});

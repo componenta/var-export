@@ -28,8 +28,19 @@ final class MutationReplayEvidence
             return null;
         }
 
+        $root = $document->documentElement;
+        foreach ($root->childNodes as $child) {
+            if ($child instanceof DOMElement && $child->tagName !== 'testsuite') {
+                return null;
+            }
+        }
+
         $cases = [];
         foreach ($document->getElementsByTagName('testcase') as $node) {
+            if (!$node->parentNode instanceof DOMElement || $node->parentNode->tagName !== 'testsuite') {
+                return null;
+            }
+
             $class = $node->getAttribute('class');
             $name = $node->getAttribute('name');
             if ($class === '' || $name === '') {
@@ -61,9 +72,68 @@ final class MutationReplayEvidence
             return null;
         }
 
+        // PHPUnit's JUnit logger reports executed cases (including bail),
+        // not the number originally scheduled. Every suite must agree with
+        // all its descendant cases, including aggregated nested suites.
+        foreach ($document->getElementsByTagName('testsuite') as $suite) {
+            if (!$suite->parentNode instanceof DOMElement
+                || !in_array($suite->parentNode->tagName, ['testsuites', 'testsuite'], true)
+            ) {
+                return null;
+            }
+
+            foreach ($suite->childNodes as $child) {
+                if ($child instanceof DOMElement && !in_array($child->tagName, ['testsuite', 'testcase'], true)) {
+                    return null;
+                }
+            }
+
+            if (!self::countersMatch($suite, $cases, true)) {
+                return null;
+            }
+        }
+
+        // PHPUnit omits aggregate counters on the testsuites root. If another
+        // compatible reporter supplies them, validate every supplied count.
+        if (!self::countersMatch($root, $cases, false)) {
+            return null;
+        }
+
         ksort($cases);
 
         return $cases;
+    }
+
+    /** @param array<string, 'passed'|'failure'|'error'|'skipped'> $cases */
+    private static function countersMatch(DOMElement $suite, array $cases, bool $required): bool
+    {
+        $counts = ['tests' => 0, 'failures' => 0, 'errors' => 0, 'skipped' => 0];
+        foreach ($suite->getElementsByTagName('testcase') as $node) {
+            $id = $node->getAttribute('class') . '::' . $node->getAttribute('name');
+            ++$counts['tests'];
+            switch ($cases[$id]) {
+                case 'failure':
+                    ++$counts['failures'];
+                    break;
+                case 'error':
+                    ++$counts['errors'];
+                    break;
+                case 'skipped':
+                    ++$counts['skipped'];
+                    break;
+            }
+        }
+
+        foreach ($counts as $attribute => $count) {
+            if (!$required && !$suite->hasAttribute($attribute)) {
+                continue;
+            }
+            if ($suite->getAttribute($attribute) !== (string) $count) {
+                return false;
+            }
+        }
+
+        return true;
     }
 
     /**
