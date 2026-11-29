@@ -93,6 +93,12 @@ function recheckMutations(string $manifestPath): int
     $replayedDetected = 0;
     $replayed = 0;
     $results = [];
+    $controls = [];
+
+    $reportPath = $manifestPath . '.recheck.json';
+    if (is_file($reportPath) && !unlink($reportPath)) {
+        throw new RuntimeException('Cannot remove the previous replay report.');
+    }
 
     try {
         $baseline = runMutationSuite($junit);
@@ -117,6 +123,29 @@ function recheckMutations(string $manifestPath): int
                 throw new RuntimeException('The source or generated mutation changed after the Pest run.');
             }
 
+            // A clean ordinary run is insufficient: the mutation stream
+            // wrapper can itself change warning locations or filesystem
+            // behavior. Validate an identical-byte replacement for each
+            // distinct source before trusting detections from that file.
+            if (!isset($controls[$source])) {
+                $identity = tempnam($mutantRoot, 'componenta-identity-');
+                if ($identity === false) {
+                    throw new RuntimeException('Cannot allocate an identity mutation.');
+                }
+
+                try {
+                    if (!copy($source, $identity) || hash_file('sha256', $identity) !== $entry['source_hash']) {
+                        throw new RuntimeException('Cannot create an identical source replacement.');
+                    }
+                    $control = runMutationSuite($junit, $source, $identity, $baseline['cases']);
+                    MutationReplayEvidence::assertIdentityControl($source, $control['status'], $control['cases']);
+                    $controls[$source] = true;
+                    printf("Identity control: %s passed (%d tests)\n", basename($source), $control['tests']);
+                } finally {
+                    unlink($identity);
+                }
+            }
+
             if ($entry['result'] === 'tested') {
                 ++$pestDetected;
 
@@ -136,8 +165,12 @@ function recheckMutations(string $manifestPath): int
                 'pest_result' => $entry['result'],
                 'status' => $result['status'],
                 'tests' => $result['tests'],
+                'failed_tests' => MutationReplayEvidence::failedTests($result['cases']),
             ];
             printf("%s %s %s (%d tests)\n", $entry['id'], basename($source), $result['status'], $result['tests']);
+            if ($result['status'] === 'detected') {
+                printf("  Detection evidence: %s\n", implode(', ', MutationReplayEvidence::failedTests($result['cases'])));
+            }
         }
     } finally {
         if (is_file($junit)) {
@@ -152,13 +185,14 @@ function recheckMutations(string $manifestPath): int
     $report = [
         'total' => $total,
         'pest_detected' => $pestDetected,
+        'identity_controls' => array_keys($controls),
         'replayed' => $replayed,
         'replayed_detected' => $replayedDetected,
         'rechecked_score' => $score,
         'results' => $results,
     ];
 
-    if (file_put_contents($manifestPath . '.recheck.json', json_encode(
+    if (file_put_contents($reportPath, json_encode(
         $report,
         JSON_THROW_ON_ERROR | JSON_PRETTY_PRINT,
     )) === false) {

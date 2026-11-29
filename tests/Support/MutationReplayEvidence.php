@@ -6,6 +6,7 @@ namespace Componenta\VarExport\Tests\Support;
 
 use DOMDocument;
 use DOMElement;
+use RuntimeException;
 
 /** @internal Evidence from a completed PHPUnit JUnit report. */
 final class MutationReplayEvidence
@@ -112,4 +113,37 @@ final class MutationReplayEvidence
             ? 'passed'
             : 'unverified';
     }
+
+    /**
+     * @param array<string, 'passed'|'failure'|'error'|'skipped'>|null $cases
+     * @return list<string>
+     */
+    public static function failedTests(?array $cases): array
+    {
+        $failures = [];
+        foreach ($cases ?? [] as $id => $status) {
+            if ($status === 'failure' || $status === 'error') {
+                $failures[] = $id;
+            }
+        }
+
+        return $failures;
+    }
+
+    /**
+     * @param 'passed'|'detected'|'timeout'|'unverified' $status
+     * @param array<string, 'passed'|'failure'|'error'|'skipped'>|null $cases
+     */
+    public static function assertIdentityControl(string $source, string $status, ?array $cases): void
+    {
+        if ($status !== 'passed') {
+            throw new RuntimeException(sprintf(
+                'Mutation instrumentation changed an identical source replacement for %s (%s); failed tests: %s.',
+                $source,
+                $status,
+                implode(', ', self::failedTests($cases)),
+            ));
+        }
+    }
+
 }

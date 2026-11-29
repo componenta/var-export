@@ -259,20 +259,18 @@ it('does not mistake an assertion or an unrelated type error for the known decod
 ]);
 
 it('propagates a parser warning with exact diagnostics and restores the surrounding handler', function (): void {
-    $missing = sys_get_temp_dir() . '/componenta-missing-parser-file-' . bin2hex(random_bytes(16));
-    $parser = new class ($missing) implements Parser {
+    // Pest replaces the file:// stream wrapper during mutation testing.
+    // A native php:// warning is independent of that instrumentation and
+    // originates at this call site in both ordinary and mutated processes.
+    $parser = new class () implements Parser {
         public int $calls = 0;
-
-        public function __construct(private readonly string $missing)
-        {
-        }
 
         /** @return list<Stmt> */
         public function parse(string $code, ?ErrorHandler $errorHandler = null): array
         {
             ++$this->calls;
             preg_match('/(*NO_JIT)a+/', 'aaa');
-            file_get_contents($this->missing);
+            file_get_contents('php://componenta-invalid-parser-stream');
 
             return [];
         }
@@ -307,7 +305,7 @@ it('propagates a parser warning with exact diagnostics and restores the surround
         expect($caught->getSeverity())->toBe(E_WARNING)
             ->and($caught->getCode())->toBe(0)
             ->and($caught->getFile())->toBe(__FILE__)
-            ->and($caught->getMessage())->toContain($missing)
+            ->and($caught->getMessage())->toContain('Invalid php:// URL specified')
             ->and($parser->calls)->toBe(1)
             ->and($diagnostics)->toBe([])
             ->and(ini_get('pcre.backtrack_limit'))->toBe('0');

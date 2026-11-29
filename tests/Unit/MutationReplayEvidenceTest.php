@@ -147,3 +147,35 @@ it('rejects an invalid mutation status or file hash', function (string $field, s
     ['source', ''],
     ['id', ''],
 ]);
+
+
+it('identifies the exact failing test cases without treating skipped or passed tests as detections', function (): void {
+    expect(MutationReplayEvidence::failedTests([
+        'Example::one' => 'passed',
+        'Example::two' => 'failure',
+        'Example::three' => 'skipped',
+        'Example::four' => 'error',
+    ]))->toBe(['Example::two', 'Example::four'])
+        ->and(MutationReplayEvidence::failedTests(null))->toBe([]);
+});
+
+it('rejects an identical source replacement when mutation instrumentation alone changes the test outcome', function (): void {
+    $baseline = ['Example::one' => 'passed', 'Example::two' => 'passed'];
+    $control = ['Example::one' => 'failure'];
+    $status = MutationReplayEvidence::classify(1, $control, $baseline);
+
+    expect($status)->toBe('detected')
+        ->and(fn () => MutationReplayEvidence::assertIdentityControl('/repo/src/Example.php', $status, $control))
+        ->toThrow(RuntimeException::class, 'failed tests: Example::one');
+
+    MutationReplayEvidence::assertIdentityControl(
+        '/repo/src/Example.php',
+        MutationReplayEvidence::classify(0, $baseline, $baseline),
+        $baseline,
+    );
+});
+
+it('rejects identity controls without complete passing evidence', function (string $status): void {
+    expect(fn () => MutationReplayEvidence::assertIdentityControl('/repo/src/Example.php', $status, null))
+        ->toThrow(RuntimeException::class, 'Mutation instrumentation changed an identical source replacement');
+})->with(['timeout', 'unverified']);
