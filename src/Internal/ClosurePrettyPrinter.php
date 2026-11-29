@@ -6,6 +6,7 @@ namespace Componenta\VarExport\Internal;
 
 use Componenta\VarExport\ScalarExporter;
 use LogicException;
+use PhpParser\Comment;
 use PhpParser\Node\Expr\ArrowFunction;
 use PhpParser\Node\Expr\Closure;
 use PhpParser\Node\Scalar\Float_;
@@ -32,6 +33,19 @@ final class ClosurePrettyPrinter extends Standard
     protected function pExpr_ArrowFunction(ArrowFunction $node, int $precedence, int $lhsPrecedence): string
     {
         return $this->documentation($node) . parent::pExpr_ArrowFunction($node, $precedence, $lhsPrecedence);
+    }
+
+    /** @param Comment[] $comments */
+    protected function pComments(array $comments): string
+    {
+        // Zend may attach a statement's preceding doc comment to a nested
+        // closure created by that statement. Reindentation changes its
+        // Reflection-visible bytes. Preserve comment tokens as written and
+        // insert indentation only between tokens, never within them.
+        return implode($this->nl, array_map(
+            static fn (Comment $comment): string => $comment->getText(),
+            $comments,
+        ));
     }
 
     protected function pScalar_Float(Float_ $node): string

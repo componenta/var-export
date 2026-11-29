@@ -119,3 +119,74 @@ it('keeps an outer runtime doc comment separate from undocumented nested closure
         unlink($path);
     }
 });
+
+
+it('preserves documentation inherited from surrounding statements with either cold or warm source metadata', function (
+    string $body,
+    string $comment,
+    int $limit,
+    bool $warm,
+): void {
+    $path = createTemporaryPhpFile(
+        'componenta-inherited-closure-documentation-',
+        '<?php declare(strict_types=1); return static function (): \Closure { '
+        . str_replace('{comment}', $comment, $body) . ' };',
+    );
+
+    try {
+        $original = requireClosureFile($path);
+        $native = $original();
+        if (!$native instanceof Closure) {
+            throw new LogicException('Expected a native nested closure.');
+        }
+
+        expect((new ReflectionFunction($native))->getDocComment())->toBe($comment)
+            ->and($native())->toBe(42);
+
+        $baseline = VarExport::withDefaults()->export($original);
+        $exporter = VarExport::withDefaults();
+        if ($warm) {
+            $exporter->export($original);
+        }
+
+        $previous = ini_set('pcre.backtrack_limit', (string) $limit);
+        try {
+            $expression = $exporter->export($original);
+            $configuredLimit = ini_get('pcre.backtrack_limit');
+        } finally {
+            if ($previous !== false) {
+                ini_set('pcre.backtrack_limit', $previous);
+            }
+        }
+
+        $restored = evaluateClosureExpression($expression);
+        $nested = $restored();
+        if (!$nested instanceof Closure) {
+            throw new LogicException('Expected a restored nested closure.');
+        }
+
+        expect((new ReflectionFunction($nested))->getDocComment())->toBe($comment)
+            ->and((new ReflectionFunction($restored))->getDocComment())
+            ->toBe((new ReflectionFunction($original))->getDocComment())
+            ->and($nested())->toBe($native())
+            ->and($expression)->toBe($baseline)
+            ->and($configuredLimit)->toBe((string) $limit);
+
+        $array = evaluateArrayExpression($exporter->export([$original]));
+        $factory = $array[0] ?? null;
+        if (!$factory instanceof Closure || !($nested = $factory()) instanceof Closure) {
+            throw new LogicException('Expected a nested closure restored from an array.');
+        }
+        expect((new ReflectionFunction($nested))->getDocComment())->toBe($comment)
+            ->and($nested())->toBe(42);
+    } finally {
+        unlink($path);
+    }
+})->with([
+    'assignment' => ['{comment} $nested = static fn (): int => 42; return $nested;'],
+    'return' => ['{comment} return static fn (): int => 42;'],
+    'array assignment' => ['{comment} $nested = [static fn (): int => 42]; return $nested[0];'],
+])->with([
+    'uneven indentation' => ["/** first\n         * second\n    */"],
+    'CRLF and tabs' => ["/** first\r\n\t\t * second\r\n\t */"],
+])->with([0, 1000000])->with([false, true]);
