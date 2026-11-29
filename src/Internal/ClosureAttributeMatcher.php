@@ -119,8 +119,8 @@ final class ClosureAttributeMatcher
         }
 
         try {
-            $runtimeArguments = $reflectionAttribute->getArguments();
-        } catch (\Error $error) {
+            $runtimeArguments = ReflectionMetadataGuard::evaluate($reflectionAttribute->getArguments(...));
+        } catch (\Error | \ErrorException $error) {
             throw new ExportException(
                 sprintf('Cannot verify runtime arguments for attribute "%s".', $reflectionAttribute->getName()),
                 ['attribute' => $reflectionAttribute->getName()],

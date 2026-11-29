@@ -171,8 +171,8 @@ final class ClosureSignatureMatcher
         }
 
         try {
-            $runtimeValue = $parameter->getDefaultValue();
-        } catch (\Error | \ReflectionException $error) { // @phpstan-ignore catch.neverThrown (Reflection can throw Error when resolving an unavailable runtime constant.)
+            $runtimeValue = ReflectionMetadataGuard::evaluate($parameter->getDefaultValue(...));
+        } catch (\Error | \ReflectionException | \ErrorException $error) { // @phpstan-ignore catch.neverThrown (Reflection can throw Error when resolving an unavailable runtime constant.)
             throw new ExportException(
                 sprintf('Cannot verify runtime default for parameter $%s.', $parameter->getName()),
                 ['parameter' => $parameter->getName()],
