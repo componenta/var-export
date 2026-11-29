@@ -144,6 +144,12 @@ it('rejects halt-offset lookups hidden in a capture or unpacked argument', funct
     'unpacked literal' => ['', 'static fn () => constant(...["__COMPILER_HALT_OFFSET__"])', false],
     'unpacked named literal' => ['', 'static fn () => constant(...["name" => "__COMPILER_HALT_OFFSET__"])', false],
     'unpacked concat' => ['', 'static fn () => constant(...["__COMPILER_" . "HALT_OFFSET__"])', false],
+    'numeric string unpack key' => ['', 'static fn () => constant(...["0" => "__COMPILER_HALT_OFFSET__"])', false],
+    'normalized literal unpack key' => ['', 'static fn () => constant(...[true => "__COMPILER_HALT_OFFSET__"])', false],
+    'duplicate literal unpack key' => ['', 'static fn () => constant(...[0 => "PHP_VERSION_ID", 0 => "__COMPILER_HALT_OFFSET__"])', false],
+    'numeric string key with capture' => ['$name = "__COMPILER_HALT_OFFSET__"; ', 'static fn () => constant(...["0" => $name])', false],
+    'nested unpack with capture' => ['$name = "__COMPILER_HALT_OFFSET__"; ', 'static fn () => constant(...[...[$name]])', false],
+    'literal array member' => ['', 'static fn () => constant(["key" => "__COMPILER_HALT_OFFSET__"]["key"])', false],
     'arrow capture' => ['$name = "__COMPILER_HALT_OFFSET__"; ', 'static fn () => constant($name)', false],
     'explicit capture' => ['$name = "__COMPILER_HALT_OFFSET__"; ', 'static function () use ($name) { return constant($name); }', false],
     'captured prefix' => ['$prefix = "__COMPILER_"; ', 'static fn () => constant($prefix . "HALT_OFFSET__")', false],
@@ -171,6 +177,9 @@ it('preserves ordinary captured and unpacked constant names', function (string $
     }
 })->with([
     'literal unpack' => ['', 'static fn () => constant(...["PHP_VERSION_ID"])'],
+    'ordinary duplicate key' => ['', 'static fn () => constant(...[0 => "__COMPILER_HALT_OFFSET__", 0 => "PHP_VERSION_ID"])'],
+    'ordinary nested unpack' => ['$name = "PHP_VERSION_ID"; ', 'static fn () => constant(...[...[$name]])'],
+    'ordinary literal array member' => ['', 'static fn () => constant(["key" => "PHP_VERSION_ID"]["key"])'],
     'capture' => ['$name = "PHP_VERSION_ID"; ', 'static fn () => constant($name)'],
     'captured unpack' => ['$names = ["name" => "PHP_VERSION_ID"]; ', 'static fn () => constant(...$names)'],
     'shadowed arrow parameter' => ['$name = "__COMPILER_HALT_OFFSET__"; ', 'static fn () => (static fn ($name) => constant($name))("PHP_VERSION_ID")'],

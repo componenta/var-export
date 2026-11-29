@@ -48,31 +48,41 @@ final class ClosureHaltOffsetLookup
     /** @param array<array-key, mixed> $captures */
     private static function unpackedValue(Node\Expr $expression, string $parameter, array $captures): mixed
     {
-        if ($expression instanceof Array_) {
-            if (count($expression->items) !== 1) {
+        $value = self::knownValue($expression, $captures);
+        if (is_array($value)) {
+            if (count($value) !== 1) {
                 return null;
             }
 
-            $item = $expression->items[0];
-            if ($item === null || $item->unpack || $item->byRef) {
-                return null;
-            }
+            $key = array_key_first($value);
 
-            $key = $item->key === null ? 0 : self::knownValue($item->key, $captures);
-
-            return is_int($key) || $key === $parameter
-                ? self::knownValue($item->value, $captures)
-                : null;
+            return is_int($key) || $key === $parameter ? $value[$key] : null;
         }
 
-        $value = self::knownValue($expression, $captures);
-        if (!is_array($value) || count($value) !== 1) {
+        if (!$expression instanceof Array_ || count($expression->items) !== 1) {
             return null;
         }
 
-        $key = array_key_first($value);
+        $item = $expression->items[0];
+        if ($item === null || $item->byRef) {
+            return null;
+        }
 
-        return is_int($key) || $key === $parameter ? $value[$key] : null;
+        if ($item->unpack) {
+            return self::unpackedValue($item->value, $parameter, $captures);
+        }
+
+        $key = $item->key === null ? 0 : self::knownValue($item->key, $captures);
+        if (!is_int($key) && !is_string($key)) {
+            return null;
+        }
+
+        // A numeric string key is normalized by PHP before argument unpacking.
+        $key = array_key_first([$key => true]);
+
+        return is_int($key) || $key === $parameter
+            ? self::knownValue($item->value, $captures)
+            : null;
     }
 
     /** @param array<array-key, mixed> $captures */
@@ -80,6 +90,12 @@ final class ClosureHaltOffsetLookup
     {
         if ($expression instanceof String_ || $expression instanceof Int_) {
             return $expression->value;
+        }
+
+        if ($expression instanceof Array_) {
+            $literal = ClosureLiteralValueMatcher::evaluate($expression);
+
+            return $literal['verifiable'] ? $literal['value'] : null;
         }
 
         if ($expression instanceof Variable && is_string($expression->name)) {
