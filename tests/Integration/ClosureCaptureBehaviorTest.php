@@ -556,7 +556,7 @@ it('distinguishes same-line arrows with native capture order in calls and interp
         '$receiver->formatPair($b, $a)',
         ['a' => 1, 'b' => 2],
         ['b' => 2, 'a' => 1],
-        [new class {
+        [new class () {
             public function formatPair(int $a, int $b): array
             {
                 return [$a, $b];
