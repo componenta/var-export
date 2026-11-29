@@ -8,6 +8,8 @@ use Componenta\VarExport\Exception\ExportException;
 use Componenta\VarExport\Tests\Fixture\ClosurePayloadAttribute;
 use Componenta\VarExport\Tests\Fixture\DefaultConstructionProbe;
 use Componenta\VarExport\VarExport;
+use LogicException;
+use ReflectionFunction;
 
 use function Componenta\VarExport\Tests\Support\createTemporaryPhpFile;
 use function Componenta\VarExport\Tests\Support\evaluateClosureExpression;
@@ -32,6 +34,7 @@ it('never constructs objects when a runtime default or attribute differs from th
         'default' => '<?php declare(strict_types=1); return static fn (mixed $value = ' . $value . '): int => 42;',
         'attribute' => '<?php declare(strict_types=1); return #[' . $attribute . '(' . $value . ')] static fn (): int => 42;',
         'parameter attribute' => '<?php declare(strict_types=1); return static fn (#[' . $attribute . '(' . $value . ')] mixed $value): int => 42;',
+        default => throw new LogicException('Unknown metadata location.'),
     };
     $path = createTemporaryPhpFile('componenta-reflection-side-effects-', $source($runtime));
     $exporter = VarExport::withDefaults();
@@ -46,7 +49,15 @@ it('never constructs objects when a runtime default or attribute differs from th
         // A failed metadata check must not poison the exporter or its cache.
         $current = requireClosureFile($path);
         $restored = evaluateClosureExpression($exporter->export($current));
+        $reflection = new ReflectionFunction($restored);
+        $metadata = match ($location) {
+            'default' => $reflection->getParameters()[0]->getDefaultValue(),
+            'attribute' => $reflection->getAttributes(ClosurePayloadAttribute::class)[0]->newInstance()->value,
+            'parameter attribute' => $reflection->getParameters()[0]->getAttributes(ClosurePayloadAttribute::class)[0]->newInstance()->value,
+            default => throw new LogicException('Unknown metadata location.'),
+        };
         expect($restored(null))->toBe(42)
+            ->and($metadata)->toBe($nested ? ["'", 42] : 42)
             ->and(DefaultConstructionProbe::$constructions)->toBe(0);
     } finally {
         DefaultConstructionProbe::$constructions = 0;
@@ -62,6 +73,7 @@ it('does not invoke autoloaders while checking stale class constant expressions 
     $source = static fn (string $value): string => match ($location) {
         'default' => '<?php declare(strict_types=1); return static fn (mixed $value = [' . $value . ']): int => 42;',
         'attribute' => '<?php declare(strict_types=1); return #[' . $attribute . '([' . $value . '])] static fn (): int => 42;',
+        default => throw new LogicException('Unknown metadata location.'),
     };
     $path = createTemporaryPhpFile('componenta-reflection-autoload-', $source('\\' . $class . '::VALUE'));
     $attempts = [];
