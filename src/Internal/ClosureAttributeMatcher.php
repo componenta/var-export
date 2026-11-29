@@ -143,26 +143,53 @@ final class ClosureAttributeMatcher
      */
     private static function reflectionAttributeArgumentSyntax(ReflectionAttribute $attribute): ?array
     {
-        $description = (string) $attribute;
-        if (preg_match('/^Attribute \[ [^\r\n]+ \]\r?\n?$/D', $description) === 1) {
+        // Reflection renders a fixed, line-oriented representation. Validate
+        // the complete structure before inspecting potentially executable
+        // argument syntax. Do not depend on application PCRE limits.
+        $description = str_replace("\r\n", "\n", (string) $attribute);
+        $lines = explode("\n", rtrim($description, "\n"));
+        $heading = 'Attribute [ ' . $attribute->getName() . ' ]';
+        if ($lines === [$heading]) {
             return [];
         }
 
-        if (preg_match('/^\s*- Arguments \[(\d+)\] \{$/m', $description, $header) !== 1) {
+        if (count($lines) < 5 || $lines[0] !== $heading . ' {' || array_slice($lines, -2) !== ['  }', '}']) {
             return null;
         }
 
-        $count = preg_match_all('/^\s*Argument #\d+ \[ (.*) \]$/m', $description, $matches);
-        if ($count === false || $count !== (int) $header[1]) {
+        $arguments = array_slice($lines, 2, -2);
+        if ($lines[1] !== sprintf('  - Arguments [%d] {', count($arguments))) {
             return null;
         }
 
-        return array_map(
-            // Reflection renders named arguments as "name = value". Strip
-            // the label: it is not a reference to a constant.
-            static fn (string $syntax): string => preg_replace('/^[a-zA-Z_\x80-\xff][a-zA-Z0-9_\x80-\xff]* = /', '', $syntax)
-                ?? $syntax,
-            $matches[1],
-        );
+        $syntax = [];
+        foreach ($arguments as $index => $argument) {
+            $prefix = sprintf('    Argument #%d [ ', $index);
+            if (!str_starts_with($argument, $prefix) || !str_ends_with($argument, ' ]')) {
+                return null;
+            }
+
+            $syntax[] = self::stripArgumentName(substr($argument, strlen($prefix), -2));
+        }
+
+        return $syntax;
+    }
+
+    private static function stripArgumentName(string $syntax): string
+    {
+        $separator = strpos($syntax, ' = ');
+        if ($separator === false) {
+            return $syntax;
+        }
+
+        // PHP's lexer validates the identifier, including non-ASCII bytes
+        // and keywords allowed as named arguments. A separator inside a
+        // quoted value must not cause any of its syntax to be discarded.
+        $tokens = \PhpToken::tokenize('<?php $' . substr($syntax, 0, $separator));
+        if (count($tokens) !== 2 || !$tokens[1]->is(T_VARIABLE)) {
+            return $syntax;
+        }
+
+        return substr($syntax, $separator + 3);
     }
 }
