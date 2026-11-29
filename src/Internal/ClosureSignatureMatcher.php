@@ -52,8 +52,7 @@ final class ClosureSignatureMatcher
                 || $variable->name !== $parameter->getName()
                 || $node->params[$index]->byRef !== $parameter->isPassedByReference()
                 || $node->params[$index]->variadic !== $parameter->isVariadic()
-                || self::nodeType($node->params[$index]->type, $reflection)
-                    !== self::reflectionType($parameter->getType(), $reflection)
+                || !self::parameterTypeMatches($node->params[$index], $parameter, $reflection)
                 || ($node->params[$index]->default !== null) !== $parameter->isDefaultValueAvailable()
             ) {
                 return false;
@@ -61,6 +60,44 @@ final class ClosureSignatureMatcher
         }
 
         return true;
+    }
+
+    private static function parameterTypeMatches(
+        Node\Param $node,
+        ReflectionParameter $parameter,
+        ReflectionFunction $reflection,
+    ): bool {
+        $sourceType = self::nodeType($node->type, $reflection);
+        $runtimeType = self::reflectionType($parameter->getType(), $reflection);
+
+        if ($sourceType === $runtimeType) {
+            return true;
+        }
+
+        if (
+            $sourceType === null
+            || $node->type instanceof NullableType
+            || $node->default === null
+            || !$parameter->allowsNull()
+            || $parameter->isDefaultValueConstant()
+        ) {
+            return false;
+        }
+
+        // PHP implicitly adds null to a parameter type whose default is
+        // compiled to null, including folded expressions. An unverifiable
+        // default must remain a possible candidate: matchesDefault() will
+        // reject or defer it without executing the source expression.
+        $default = ClosureLiteralValueMatcher::evaluate($node->default);
+        if ($default['verifiable'] && $default['value'] !== null) {
+            return false;
+        }
+
+        $nullable = $node->type instanceof UnionType
+            ? self::nodeType(new UnionType([...$node->type->types, new Identifier('null')]), $reflection)
+            : self::typeSet('union', ['null', $sourceType]);
+
+        return $nullable === $runtimeType;
     }
 
     public static function matchesDefault(
