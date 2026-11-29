@@ -175,7 +175,9 @@ it('rejects an identical source replacement when mutation instrumentation alone 
     );
 });
 
-it('rejects identity controls without complete passing evidence', function (string $status): void {
-    expect(fn () => MutationReplayEvidence::assertIdentityControl('/repo/src/Example.php', $status, null))
-        ->toThrow(RuntimeException::class, 'Mutation instrumentation changed an identical source replacement');
-})->with(['timeout', 'unverified']);
+it('rejects identity controls without complete passing evidence', function (): void {
+    foreach (['timeout', 'unverified'] as $status) {
+        expect(fn () => MutationReplayEvidence::assertIdentityControl('/repo/src/Example.php', $status, null))
+            ->toThrow(RuntimeException::class, 'Mutation instrumentation changed an identical source replacement');
+    }
+});

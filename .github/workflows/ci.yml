@@ -77,6 +77,13 @@ jobs:
           coverage: xdebug
           tools: composer:v2
       - run: composer update --prefer-dist --no-interaction
+      - name: Verify an identity source replacement before mutation testing
+        run: |
+          identity="$(mktemp "$PWD/vendor/componenta-identity-XXXXXX.php")"
+          trap 'rm -f "$identity"' EXIT
+          cp "$PWD/src/EnumExporter.php" "$identity"
+          PEST_MUTATION_TESTING="$PWD/src/EnumExporter.php" PEST_MUTATION_FILE="$identity" XDEBUG_MODE=off \
+            php vendor/bin/pest --compact --bail --no-coverage --do-not-cache-result --order-by=random --random-order-seed=314159
       - run: composer mutation
         env:
           COMPONENTA_MUTATION_MANIFEST: ${{ runner.temp }}/var-export-mutations.json
