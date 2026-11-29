@@ -74,3 +74,34 @@ it('matches arrow functions when Zend records the following delimiter line', fun
     'PHP closing tag' => ["return static fn (): int => 42\n?>\n"],
     'match body' => ["return static fn (): int => match (42) {\n42 => 42,\n}\n;"],
 ]);
+
+it('locates the closure keyword directly after attributes and intervening documentation', function (
+    string $separator,
+    string $expression,
+    string|false $comment,
+): void {
+    $path = createTemporaryPhpFile(
+        'componenta-adjacent-attribute-',
+        '<?php declare(strict_types=1); return #[\\' . ClosureMarker::class . '("marker")]'
+        . $separator . $expression,
+    );
+
+    try {
+        $original = requireClosureFile($path);
+        $restored = evaluateClosureExpression(VarExport::withDefaults()->export($original));
+        $reflection = new ReflectionFunction($restored);
+
+        expect($original())->toBe(42)
+            ->and($restored())->toBe(42)
+            ->and($reflection->isStatic())->toBeFalse()
+            ->and($reflection->getAttributes(ClosureMarker::class)[0]->getArguments())->toBe(['marker'])
+            ->and($reflection->getDocComment())->toBe($comment);
+    } finally {
+        unlink($path);
+    }
+})->with([
+    'adjacent arrow' => ['', 'fn (): int => 42;', false],
+    'adjacent block' => ['', 'function (): int { return 42; };', false],
+    'documented arrow' => ["/** adjacent */\n", 'fn (): int => 42;', '/** adjacent */'],
+    'documented block' => ["/** adjacent */\n", 'function (): int { return 42; };', '/** adjacent */'],
+]);
