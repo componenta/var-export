@@ -236,3 +236,37 @@ it('distinguishes same-line closures when one declares an attribute and the othe
         unlink($path);
     }
 })->with([false, true]);
+
+it('preserves mixed-case lexical self and parent types without changing the runtime scope', function (): void {
+    $suffix = bin2hex(random_bytes(8));
+    $base = 'ComponentaSignatureBase' . $suffix;
+    $child = 'ComponentaSignatureChild' . $suffix;
+    $path = createTemporaryPhpFile(
+        'componenta-case-lexical-types-',
+        '<?php declare(strict_types=1); class ' . $base . ' {} class ' . $child . ' extends ' . $base
+        . ' { public static function make(): \Closure {'
+        . ' return static fn (SeLF $value, PaRENT $other): SeLF => $value;'
+        . ' } } return ' . $child . '::make();',
+    );
+
+    try {
+        $original = requireClosureFile($path);
+        $reflection = new ReflectionFunction($original);
+        $value = new $child();
+        $other = new $base();
+
+        expect($original($value, $other))->toBe($value)
+            ->and((string) $reflection->getParameters()[0]->getType())->toBe('SeLF')
+            ->and((string) $reflection->getParameters()[1]->getType())->toBe('PaRENT');
+
+        $restored = evaluateClosureExpression(VarExport::withDefaults()->export($original));
+        $restoredReflection = new ReflectionFunction($restored);
+        expect($restored($value, $other))->toBe($value)
+            ->and($restoredReflection->getClosureScopeClass()?->getName())->toBe($child)
+            ->and((string) $restoredReflection->getParameters()[0]->getType())->toBe('SeLF')
+            ->and((string) $restoredReflection->getParameters()[1]->getType())->toBe('PaRENT')
+            ->and((string) $restoredReflection->getReturnType())->toBe('SeLF');
+    } finally {
+        unlink($path);
+    }
+});
