@@ -250,8 +250,18 @@ final class ClosureBodyMetadataMatcher
         }
 
         if ($node instanceof ArrowFunction) {
-            foreach (self::arrowCaptureNames($node, $includeOptional) as $name) {
-                $names[$name] = true;
+            if ($includeOptional) {
+                // Zend scans nested arrow bodies when discovering implicit
+                // captures in the enclosing arrow, even for reads shadowed
+                // by a nested parameter. Only the enclosing arrow's own
+                // parameters are excluded from its possible capture set.
+                self::collectReadVariableNames($node->expr, $names, true);
+            } else {
+                // A nested parameter supplies its own value, so its reads
+                // do not require the enclosing arrow to capture that name.
+                foreach (self::arrowCaptureNames($node) as $name) {
+                    $names[$name] = true;
+                }
             }
 
             return;
