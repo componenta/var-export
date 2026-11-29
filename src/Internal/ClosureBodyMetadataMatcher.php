@@ -64,6 +64,16 @@ final class ClosureBodyMetadataMatcher
                 );
             }
 
+            // For literal arrays the implicit capture order is also reflected.
+            // Do not infer an order for arbitrary expression kinds whose
+            // PHP-Parser and Zend AST layouts may differ.
+            if (count($runtimeNames) > 1 && $node->expr instanceof Array_) {
+                $ordered = [];
+                if (self::collectLiteralCaptureOrder($node->expr, $ordered)) {
+                    return array_values(array_intersect(array_keys($ordered), $runtimeNames)) === $runtimeNames;
+                }
+            }
+
             return true;
         }
 
@@ -88,6 +98,38 @@ final class ClosureBodyMetadataMatcher
         // Explicit use lists have a stable observable order in Reflection.
         // Do not collapse distinct same-line closure candidates into a set.
         return $sourceNames === $runtimeNames;
+    }
+
+    /**
+     * @param array<string, true> $names
+     */
+    private static function collectLiteralCaptureOrder(Node\Expr $node, array &$names): bool
+    {
+        if ($node instanceof Variable && is_string($node->name)) {
+            $names[$node->name] = true;
+
+            return true;
+        }
+
+        if (!$node instanceof Array_) {
+            return $node instanceof Node\Scalar\Int_
+                || $node instanceof Node\Scalar\Float_
+                || $node instanceof Node\Scalar\String_
+                || $node instanceof Node\Expr\ConstFetch;
+        }
+
+        foreach ($node->items as $item) {
+            // Zend's ZEND_AST_ARRAY_ELEM stores the value before the key.
+            // The PHP-Parser node visits them in the opposite order.
+            if ($item === null
+                || !self::collectLiteralCaptureOrder($item->value, $names)
+                || ($item->key !== null && !self::collectLiteralCaptureOrder($item->key, $names))
+            ) {
+                return false;
+            }
+        }
+
+        return true;
     }
 
     private static function nodeIsGenerator(ClosureNode|ArrowFunction $node): bool

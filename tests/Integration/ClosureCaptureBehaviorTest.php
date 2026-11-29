@@ -319,3 +319,96 @@ it('disambiguates same-line closures by the order of explicit captures', functio
         unlink($path);
     }
 });
+
+
+it('uses native capture order to distinguish same-line arrow functions with literal array bodies', function (
+    string $firstBody,
+    string $secondBody,
+    array $firstCaptures,
+    array $secondCaptures,
+): void {
+    $path = createTemporaryPhpFile(
+        'componenta-arrow-capture-order-',
+        '<?php declare(strict_types=1); $a = 11; $b = 22; $key = "item"; return ['
+        . 'static fn (): array => ' . $firstBody . ', static fn (): array => ' . $secondBody . '];',
+    );
+
+    try {
+        $closures = require $path;
+        if (!is_array($closures) || !($closures[0] ?? null) instanceof Closure || !($closures[1] ?? null) instanceof Closure) {
+            throw new LogicException('Expected two closures.');
+        }
+
+        $exporter = VarExport::withDefaults();
+        foreach ([$firstCaptures, $secondCaptures] as $index => $expected) {
+            $original = $closures[$index] ?? null;
+            if (!$original instanceof Closure) {
+                throw new LogicException('Expected a closure at the tested index.');
+            }
+
+            expect((new ReflectionFunction($original))->getClosureUsedVariables())->toBe($expected);
+            $restored = evaluateClosureExpression($exporter->export($original));
+
+            expect((new ReflectionFunction($restored))->getClosureUsedVariables())->toBe($expected)
+                ->and($restored())->toBe($original());
+        }
+
+        expect($closures[0]())->not->toBe($closures[1]());
+    } finally {
+        unlink($path);
+    }
+})->with([
+    'list values' => ['[$a, $b]', '[$b, $a]', ['a' => 11, 'b' => 22], ['b' => 22, 'a' => 11]],
+    'keyed values' => ['[$key => $a]', '[$a => $key]', ['a' => 11, 'key' => 'item'], ['key' => 'item', 'a' => 11]],
+    'nested arrays and repeated variables' => [
+        '[[1, $a, 2.5, "text", true], $b, $a]',
+        '[$b, [$a, 1, 2.5, "text", true], $b]',
+        ['a' => 11, 'b' => 22],
+        ['b' => 22, 'a' => 11],
+    ],
+]);
+
+it('rejects a reordered literal array capture in stale source and accepts the original source again', function (): void {
+    $source = '<?php declare(strict_types=1); $a = 11; $b = 22; return static fn (): array => [$a, $b];';
+    $path = createTemporaryPhpFile('componenta-arrow-stale-order-', $source);
+    $exporter = VarExport::withDefaults();
+
+    try {
+        $original = requireClosureFile($path);
+        $before = $exporter->export($original);
+        expect($original())->toBe([11, 22]);
+
+        overwriteFile($path, str_replace('[$a, $b]', '[$b, $a]', $source));
+        expect(fn (): string => $exporter->export($original))->toThrow(ExportException::class, 'no longer matches');
+
+        overwriteFile($path, $source);
+        expect($exporter->export($original))->toBe($before)
+            ->and(evaluateClosureExpression($before)())->toBe([11, 22]);
+    } finally {
+        unlink($path);
+    }
+});
+
+it('ignores arrow parameters and keeps conservative matching for nonliteral array expressions', function (
+    string $body,
+    array $captures,
+): void {
+    $path = createTemporaryPhpFile(
+        'componenta-arrow-order-conservative-',
+        '<?php declare(strict_types=1); $a = 11; $b = 22; $parameter = 100; return static fn (int $parameter): array => ' . $body . ';',
+    );
+
+    try {
+        $original = requireClosureFile($path);
+        $restored = evaluateClosureExpression(VarExport::withDefaults()->export($original));
+
+        expect((new ReflectionFunction($original))->getClosureUsedVariables())->toBe($captures)
+            ->and((new ReflectionFunction($restored))->getClosureUsedVariables())->toBe($captures)
+            ->and($restored(7))->toBe($original(7));
+    } finally {
+        unlink($path);
+    }
+})->with([
+    'literal array with parameter' => ['[$parameter, $a, $b, $parameter]', ['a' => 11, 'b' => 22]],
+    'nested expression with optional capture' => ['[$b + $a, $missing ?? $parameter]', ['b' => 22, 'a' => 11]],
+]);

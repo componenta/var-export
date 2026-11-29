@@ -608,7 +608,7 @@ it('preserves lexical late-static return types and their reflected union order',
         $actual = new ReflectionFunction($restored);
         $value = $restored();
 
-        expect($value)->toBeInstanceOf($class)
+        expect(is_object($value) ? $value::class : null)->toBe($class)
             ->and($value)->toEqual($original())
             ->and((string) $actual->getReturnType())->toBe((string) $native->getReturnType())
             ->and($actual->getClosureScopeClass()?->getName())->toBe($class);
