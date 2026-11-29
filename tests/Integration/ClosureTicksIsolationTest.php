@@ -5,10 +5,12 @@ declare(strict_types=1);
 namespace Componenta\VarExport\Tests\Integration;
 
 use Closure;
+use Componenta\VarExport\Exception\ExportException;
 use Componenta\VarExport\VarExport;
 use LogicException;
 
 use function Componenta\VarExport\Tests\Support\createTemporaryPhpFile;
+use function Componenta\VarExport\Tests\Support\evaluateClosureExpression;
 use function Componenta\VarExport\Tests\Support\requireClosureFile;
 
 /** @return array{mixed, int} */
@@ -81,3 +83,39 @@ it('does not inherit ticks from the generated file when the source closure has n
         }
     }
 });
+
+it('checks every compiler directive in a combined declaration', function (string $directive): void {
+    $path = createTemporaryPhpFile(
+        'componenta-combined-directive-',
+        '<?php ' . $directive . ' return static fn (): int => 42;',
+    );
+
+    try {
+        $closure = requireClosureFile($path);
+        expect(fn (): string => VarExport::withDefaults()->export($closure))
+            ->toThrow(ExportException::class, 'declare(ticks)');
+    } finally {
+        unlink($path);
+    }
+})->with([
+    'strict first' => ['declare(strict_types=1, ticks=1);'],
+    'ticks first' => ['declare(ticks=1, strict_types=1);'],
+]);
+
+it('accepts a combined strict declaration with ticks disabled and preserves invocation behavior', function (string $value): void {
+    $path = createTemporaryPhpFile(
+        'componenta-combined-zero-ticks-',
+        '<?php declare(strict_types=1, ticks=' . $value
+        . '); return static function (): int { $value = 41; return $value + 1; };',
+    );
+
+    try {
+        $original = requireClosureFile($path);
+        $restored = evaluateClosureExpression(VarExport::withDefaults()->export($original));
+
+        expect(invokeWithTicks($original))->toBe([42, 0])
+            ->and(invokeWithTicks($restored))->toBe([42, 0]);
+    } finally {
+        unlink($path);
+    }
+})->with(['0', '0.0', '"0"']);
