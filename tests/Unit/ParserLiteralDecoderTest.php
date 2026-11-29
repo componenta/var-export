@@ -102,8 +102,8 @@ final class LiteralDecoderRetryProbe implements Parser
         );
     }
 
-    /** @return list<Stmt>|null */
-    public function parse(string $code, ?ErrorHandler $errorHandler = null): ?array
+    /** @return list<Stmt> */
+    public function parse(string $code, ?ErrorHandler $errorHandler = null): array
     {
         $index = count($this->attempts);
         $this->attempts[] = [ini_get('pcre.backtrack_limit'), ini_get('pcre.recursion_limit')];
@@ -267,8 +267,8 @@ it('propagates a parser warning with exact diagnostics and restores the surround
         {
         }
 
-        /** @return list<Stmt>|null */
-        public function parse(string $code, ?ErrorHandler $errorHandler = null): ?array
+        /** @return list<Stmt> */
+        public function parse(string $code, ?ErrorHandler $errorHandler = null): array
         {
             ++$this->calls;
             preg_match('/(*NO_JIT)a+/', 'aaa');
