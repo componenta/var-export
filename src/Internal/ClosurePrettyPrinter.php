@@ -9,8 +9,9 @@ use PhpParser\Node\Expr\Closure;
 use PhpParser\PrettyPrinter\Standard;
 
 /**
- * Preserve the root closure's runtime documentation comment. The standard
- * expression printer ignores comments attached to closure expressions.
+ * Preserve runtime documentation on the exported closure and source
+ * documentation attached directly to nested closure expressions. The
+ * standard expression printer omits those comments.
  *
  * @internal
  */
@@ -30,7 +31,11 @@ final class ClosurePrettyPrinter extends Standard
 
     private function documentation(Closure|ArrowFunction $node): string
     {
-        $comment = $node->getAttribute(self::DOC_COMMENT_ATTRIBUTE);
+        // A false runtime value is authoritative for the root. Nested
+        // closures have not been executed and only have source metadata.
+        $comment = $node->hasAttribute(self::DOC_COMMENT_ATTRIBUTE)
+            ? $node->getAttribute(self::DOC_COMMENT_ATTRIBUTE)
+            : $node->getDocComment()?->getText();
 
         return is_string($comment) ? $comment . ' ' : '';
     }

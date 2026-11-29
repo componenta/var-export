@@ -54,3 +54,68 @@ it('preserves the exported closure doc comment byte for byte at the root and in 
     'after keyword' => ['return static function /** after */ (): int { return 42; };', '/** after */'],
     'no doc comment' => ['return /* ordinary comment */ static fn (): int => 42;', false],
 ]);
+
+it('preserves documentation attached directly to nested closure expressions', function (
+    string $outer,
+    string $inner,
+    string|false $comment,
+): void {
+    $path = createTemporaryPhpFile(
+        'componenta-nested-closure-doc-',
+        '<?php declare(strict_types=1); return ' . str_replace('{inner}', $inner, $outer) . ';',
+    );
+
+    try {
+        $original = requireClosureFile($path);
+        $native = $original();
+        if (!$native instanceof Closure) {
+            throw new LogicException('Expected the original closure to return a nested closure.');
+        }
+
+        expect((new ReflectionFunction($native))->getDocComment())->toBe($comment)
+            ->and($native())->toBe(42);
+
+        $restored = evaluateClosureExpression(VarExport::withDefaults()->export($original));
+        $nested = $restored();
+        if (!$nested instanceof Closure) {
+            throw new LogicException('Expected the restored closure to return a nested closure.');
+        }
+
+        expect($nested())->toBe(42)
+            ->and((new ReflectionFunction($nested))->getDocComment())->toBe($comment)
+            ->and((new ReflectionFunction($restored))->getDocComment())
+            ->toBe((new ReflectionFunction($original))->getDocComment());
+    } finally {
+        unlink($path);
+    }
+})->with([
+    'block factory' => ['static function (): \Closure { return {inner}; }'],
+    'arrow factory' => ['static fn (): \Closure => {inner}'],
+])->with([
+    'block' => ['/** nested */ static function (): int { return 42; }', '/** nested */'],
+    'arrow' => ['/** nested */ static fn (): int => 42', '/** nested */'],
+    'multiline' => ["/** first\n * second\n */ static fn (): int => 42", "/** first\n * second\n */"],
+    'no documentation' => ['static fn (): int => 42', false],
+]);
+
+it('keeps an outer runtime doc comment separate from undocumented nested closures', function (): void {
+    $path = createTemporaryPhpFile(
+        'componenta-nested-doc-isolation-',
+        '<?php declare(strict_types=1); return /** outer */ static fn (): \Closure => static fn (): int => 42;',
+    );
+
+    try {
+        $original = requireClosureFile($path);
+        $restored = evaluateClosureExpression(VarExport::withDefaults()->export($original));
+        $nested = $restored();
+        if (!$nested instanceof Closure) {
+            throw new LogicException('Expected a nested closure.');
+        }
+
+        expect((new ReflectionFunction($restored))->getDocComment())->toBe('/** outer */')
+            ->and((new ReflectionFunction($nested))->getDocComment())->toBeFalse()
+            ->and($nested())->toBe(42);
+    } finally {
+        unlink($path);
+    }
+});
