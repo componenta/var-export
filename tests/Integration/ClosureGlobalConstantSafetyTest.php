@@ -4,9 +4,16 @@ declare(strict_types=1);
 
 namespace Componenta\VarExport\Tests\Integration;
 
+use Componenta\VarExport\Exception\ExportException;
+use Componenta\VarExport\Tests\Fixture\ClosurePayloadAttribute;
+use Componenta\VarExport\VarExport;
 use LogicException;
+use ReflectionFunction;
 
 use function Componenta\VarExport\Tests\Support\createTemporaryPhpFile;
+use function Componenta\VarExport\Tests\Support\evaluateClosureExpression;
+use function Componenta\VarExport\Tests\Support\overwriteFile;
+use function Componenta\VarExport\Tests\Support\requireClosureFile;
 
 it('rejects stale defaults and attribute arguments without invoking conversions on global constant objects', function (
     string $location,
@@ -113,3 +120,56 @@ it('rejects a user constant even when only the case of its namespace differs', f
         unlink($path);
     }
 });
+
+it('does not evaluate stale constant expressions in the exporting process', function (string $location): void {
+    // The unique name makes this test independent of execution order. Unlike
+    // subprocess tests, this also exercises the source mutated by Pest.
+    $constantName = 'COMPONENTA_CONVERSION_' . strtoupper(bin2hex(random_bytes(8)));
+    $probe = new class () {
+        public int $calls = 0;
+
+        public function __toString(): string
+        {
+            ++$this->calls;
+
+            return 'converted';
+        }
+    };
+    expect(define($constantName, $probe))->toBeTrue();
+
+    $attribute = '\\' . ClosurePayloadAttribute::class;
+    $source = static fn (string $value): string => '<?php declare(strict_types=1); '
+        . match ($location) {
+            'default' => 'return static fn (string $value = ' . $value . '): int => 42;',
+            'attribute' => 'return #[' . $attribute . '(' . $value . ')] static fn (): int => 42;',
+            default => throw new LogicException('Unknown metadata location.'),
+        };
+    $path = createTemporaryPhpFile('componenta-in-process-constant-', $source($constantName . ' . ""'));
+    $exporter = VarExport::withDefaults();
+
+    try {
+        $original = requireClosureFile($path);
+        overwriteFile($path, $source('"converted"'));
+
+        expect(fn (): string => $exporter->export($original))->toThrow(ExportException::class);
+        expect($probe->calls)->toBe(0);
+
+        // Validate the test fixture itself: evaluating the original metadata
+        // really invokes the conversion that export must avoid.
+        $reflection = new ReflectionFunction($original);
+        $value = match ($location) {
+            'default' => $reflection->getParameters()[0]->getDefaultValue(),
+            'attribute' => $reflection->getAttributes(ClosurePayloadAttribute::class)[0]->getArguments()[0],
+            default => throw new LogicException('Unknown metadata location.'),
+        };
+        expect($value)->toBe('converted')
+            ->and($probe->calls)->toBe(1);
+
+        $current = requireClosureFile($path);
+        $restored = evaluateClosureExpression($exporter->export($current));
+        expect($restored())->toBe(42)
+            ->and($probe->calls)->toBe(1);
+    } finally {
+        unlink($path);
+    }
+})->with(['default', 'attribute']);
