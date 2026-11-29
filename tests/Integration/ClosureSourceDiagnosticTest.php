@@ -159,3 +159,54 @@ it('preserves coercive compilation when the provider omits strict_types entirely
         }
     }
 });
+
+it('rejects a different lexical owner even when the original name begins with the replacement name', function (string $kind): void {
+    $suffix = bin2hex(random_bytes(8));
+    $source = static fn (string $name): string => match ($kind) {
+        'function' => '<?php declare(strict_types=1); function ' . $name
+            . '(): \Closure { return static fn (): int => 42; } return ' . $name . '();',
+        'method' => '<?php declare(strict_types=1); class ComponentaOwner' . $suffix
+            . ' { public static function ' . $name . '(): \Closure { return static fn (): int => 42; } }'
+            . ' return ComponentaOwner' . $suffix . '::' . $name . '();',
+        'hook' => '<?php declare(strict_types=1); class ComponentaOwner' . $suffix
+            . ' { public \Closure $' . $name . ' { get => static fn (): int => 42; } }'
+            . ' return (new ComponentaOwner' . $suffix . '())->' . $name . ';',
+        default => throw new LogicException('Unknown owner kind.'),
+    };
+    $short = 'provider' . $suffix;
+    $path = createTemporaryPhpFile('componenta-lexical-prefix-', $source($short . 'Extended'));
+
+    try {
+        $original = requireClosureFile($path);
+        $exporter = VarExport::withDefaults();
+        expect(evaluateClosureExpression($exporter->export($original))())->toBe(42);
+
+        overwriteFile($path, $source($short));
+        $error = sourceDiagnostic(static fn () => $exporter->export($original));
+
+        expect($error->getMessage())->toContain('no longer matches')
+            ->and($error->context)->toBe(['filename' => $path, 'line' => 1]);
+    } finally {
+        unlink($path);
+    }
+})->with(['function', 'method', 'hook']);
+
+it('rejects a closure moved from a named function into file scope', function (): void {
+    $name = 'componentaNamedProvider' . bin2hex(random_bytes(8));
+    $path = createTemporaryPhpFile(
+        'componenta-file-owner-',
+        '<?php declare(strict_types=1); function ' . $name . '(): \Closure { return static fn (): int => 42; } return ' . $name . '();',
+    );
+
+    try {
+        $original = requireClosureFile($path);
+        $exporter = VarExport::withDefaults();
+        expect(evaluateClosureExpression($exporter->export($original))())->toBe(42);
+
+        overwriteFile($path, '<?php declare(strict_types=1); return static fn (): int => 42;');
+        expect(fn (): string => $exporter->export($original))
+            ->toThrow(ExportException::class, 'no longer matches');
+    } finally {
+        unlink($path);
+    }
+});
