@@ -263,9 +263,9 @@ final class ClosureSignatureMatcher
         $name = $type->isBuiltin()
             ? strtolower($type->getName())
             : ltrim($type->getName(), '\\');
-        if ($name === 'self') {
+        if (strtolower($name) === 'self') {
             $name = $reflection->getClosureScopeClass()?->getName() ?? 'self';
-        } elseif ($name === 'parent') {
+        } elseif (strtolower($name) === 'parent') {
             $parent = $reflection->getClosureScopeClass()?->getParentClass();
             $name = $parent === null || $parent === false ? 'parent' : $parent->getName();
         }
