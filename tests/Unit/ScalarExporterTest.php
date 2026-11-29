@@ -221,3 +221,43 @@ it('keeps canonical text and binary escaping under restricted PCRE backtracking'
         }
     }
 })->with([0, 1]);
+
+it('applies canonical ASCII escapes also to strings containing malformed UTF-8', function (): void {
+    $exporter = new ScalarExporter();
+    $shortEscapes = [
+        9 => '\t',
+        10 => '\n',
+        11 => '\v',
+        12 => '\f',
+        13 => '\r',
+        27 => '\e',
+        34 => '\"',
+        36 => '\$',
+        92 => '\\\\',
+    ];
+
+    // A malformed byte forces the binary path. The following hexadecimal
+    // digits must not extend any preceding two-digit PHP byte escape.
+    foreach ([...range(0, 31), 34, 36, 92, 127] as $byte) {
+        $value = "\xFF" . chr($byte) . 'A0';
+        $expected = '"\xFF' . ($shortEscapes[$byte] ?? sprintf('\x%02X', $byte)) . 'A0"';
+        $expression = requireExpression($exporter->export($value));
+
+        expect($expression)->toBe($expected)
+            ->and(evaluateExpression($expression))->toBe($value);
+    }
+});
+
+it('preserves malformed UTF-8 sequences without emitting raw invalid bytes', function (string $value, string $expected): void {
+    $expression = requireExpression(new ScalarExporter()->export($value));
+
+    expect($expression)->toBe($expected)
+        ->and(evaluateExpression($expression))->toBe($value);
+})->with([
+    'overlong encoding' => ["\xC0\xAF", '"\xC0\xAF"'],
+    'truncated sequence' => ["\xE2\x82", '"\xE2\x82"'],
+    'surrogate encoding' => ["\xED\xA0\x80", '"\xED\xA0\x80"'],
+    'outside Unicode range' => ["\xF4\x90\x80\x80", '"\xF4\x90\x80\x80"'],
+    'valid prefix followed by invalid byte' => ["å\xFF", '"\xC3\xA5\xFF"'],
+    'valid sequence after invalid byte' => ["\xFFå", '"\xFF\xC3\xA5"'],
+]);
