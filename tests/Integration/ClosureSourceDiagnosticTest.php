@@ -1,0 +1,161 @@
+<?php
+
+declare(strict_types=1);
+
+namespace Componenta\VarExport\Tests\Integration;
+
+use Closure;
+use Componenta\VarExport\Exception\ExportException;
+use Componenta\VarExport\Tests\Fixture\ClosurePayloadAttribute;
+use Componenta\VarExport\VarExport;
+use LogicException;
+use PhpParser\Error as ParserError;
+
+use function Componenta\VarExport\Tests\Support\createTemporaryPhpFile;
+use function Componenta\VarExport\Tests\Support\evaluateClosureExpression;
+use function Componenta\VarExport\Tests\Support\overwriteFile;
+use function Componenta\VarExport\Tests\Support\requireClosureFile;
+
+/** @param Closure(): mixed $operation */
+function sourceDiagnostic(Closure $operation): ExportException
+{
+    try {
+        $operation();
+    } catch (ExportException $error) {
+        return $error;
+    }
+
+    throw new LogicException('Expected a source-related export error.');
+}
+
+it('reports exact source locations and structured context for source resolution failures', function (
+    string $replacement,
+    string $message,
+    ?int $candidateCount,
+    bool $parseError,
+): void {
+    $source = "<?php\ndeclare(strict_types=1);\nreturn static fn (int \$value = 1): int => \$value;";
+    $path = createTemporaryPhpFile('componenta-source-diagnostics-', $source);
+    $exporter = VarExport::withDefaults();
+
+    try {
+        $original = requireClosureFile($path);
+        $before = $exporter->export($original);
+        overwriteFile($path, "<?php\ndeclare(strict_types=1);\n" . $replacement);
+
+        $error = sourceDiagnostic(static fn () => $exporter->export($original));
+        $context = ['filename' => $path];
+        if (!$parseError) {
+            $context['line'] = 3;
+            if ($candidateCount !== null) {
+                $context['candidates'] = $candidateCount;
+            }
+        }
+
+        expect($error->getMessage())->toContain($message)
+            ->and($error->getFile())->toBe($path)
+            ->and($error->getLine())->toBe(3)
+            ->and($error->context)->toBe($context);
+        if ($parseError) {
+            expect($error->getPrevious())->toBeInstanceOf(ParserError::class);
+        } else {
+            expect($error->getPrevious())->toBeNull();
+        }
+
+        overwriteFile($path, $source);
+        expect($exporter->export($original))->toBe($before)
+            ->and(evaluateClosureExpression($before)())->toBe(1);
+    } finally {
+        unlink($path);
+    }
+})->with([
+    'missing source expression' => ['return 42;', 'found 0', 0, false],
+    'changed signature' => ['return static fn (string $value = "1"): string => $value;', 'no longer matches', null, false],
+    'ambiguous source' => ['return [static fn (int $value = 1): int => 1, static fn (int $value = 1): int => 2];', 'found 2', 2, false],
+    'unparseable source' => ['return static fn (', 'Cannot parse closure source file', null, true],
+]);
+
+it('retains the first unverifiable candidate as the cause of an ambiguity error', function (): void {
+    $attribute = '\\' . ClosurePayloadAttribute::class;
+    $path = createTemporaryPhpFile(
+        'componenta-ambiguous-cause-',
+        "<?php\ndeclare(strict_types=1);\nreturn ["
+        . '#[' . $attribute . '(2)] static fn (int $value = 1 + 1): int => 11, '
+        . '#[' . $attribute . '(2)] static fn (int $value = 2): int => 22, '
+        . '#[' . $attribute . '(1 + 1)] static fn (int $value = 2): int => 33];',
+    );
+
+    try {
+        $closures = require $path;
+        if (!is_array($closures) || !($closures[1] ?? null) instanceof Closure) {
+            throw new LogicException('Expected the middle closure.');
+        }
+
+        $closure = $closures[1];
+        $error = sourceDiagnostic(static fn () => VarExport::withDefaults()->export($closure));
+        $cause = $error->getPrevious();
+
+        expect($error->getMessage())->toContain('ambiguous')
+            ->and($error->context)->toBe(['filename' => $path, 'line' => 3])
+            ->and($error->getFile())->toBe($path)
+            ->and($error->getLine())->toBe(3)
+            ->and($cause)->toBeInstanceOf(ExportException::class);
+        if (!$cause instanceof ExportException) {
+            throw new LogicException('Expected a metadata verification cause.');
+        }
+
+        expect($cause->context)->toBe([
+            'reason' => 'parameter default for $value cannot be verified without executing user code',
+        ])
+            ->and($cause->getFile())->toBe($path)
+            ->and($cause->getLine())->toBe(3);
+    } finally {
+        unlink($path);
+    }
+});
+
+it('reports the original external tick declaration instead of the closure line', function (string $directive): void {
+    $path = createTemporaryPhpFile(
+        'componenta-ticks-diagnostic-',
+        "<?php\ndeclare(strict_types=1);\n" . $directive . "\nreturn static fn (): int => 42;",
+    );
+
+    try {
+        $closure = requireClosureFile($path);
+        $error = sourceDiagnostic(static fn () => VarExport::withDefaults()->export($closure));
+
+        expect($error->context)->toBe([
+            'reason' => 'declare(ticks) cannot be preserved outside the closure expression',
+        ])
+            ->and($error->getFile())->toBe($path)
+            ->and($error->getLine())->toBe(3);
+    } finally {
+        unlink($path);
+    }
+})->with(['declare(ticks=1);', 'declare(TICKS=2);']);
+
+it('preserves coercive compilation when the provider omits strict_types entirely', function (): void {
+    $path = createTemporaryPhpFile(
+        'componenta-implicit-coercive-',
+        '<?php return static fn (): int => "42";',
+    );
+    $target = null;
+
+    try {
+        $closure = requireClosureFile($path);
+        $expression = VarExport::withDefaults()->export($closure);
+        $target = createTemporaryPhpFile('componenta-coercive-artifact-', '<?php return ' . $expression . ';');
+
+        expect($closure())->toBe(42)
+            ->and(requireClosureFile($target)())->toBe(42);
+
+        $error = sourceDiagnostic(static fn () => evaluateClosureExpression($expression));
+        expect($error->context)->toBe(['source_strict_types' => false, 'target_strict_types' => true])
+            ->and($error->getMessage())->toContain('strict_types');
+    } finally {
+        unlink($path);
+        if ($target !== null) {
+            unlink($target);
+        }
+    }
+});
