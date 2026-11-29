@@ -85,3 +85,27 @@ it('reports a nested named class declaration at its own source line without exec
         unlink($path);
     }
 });
+
+it('preserves bare boolean and null literals despite similarly named user constants in the namespace', function (): void {
+    $namespace = 'ComponentaLiteralNames' . bin2hex(random_bytes(8));
+    // PHP permits these qualified names, but the bare keywords remain
+    // language literals regardless of the namespace's constant table.
+    expect(define($namespace . '\\TrUe', false))->toBeTrue()
+        ->and(define($namespace . '\\FaLsE', true))->toBeTrue()
+        ->and(define($namespace . '\\NuLl', 42))->toBeTrue();
+
+    $path = createTemporaryPhpFile(
+        'componenta-literal-shadow-',
+        '<?php declare(strict_types=1); namespace ' . $namespace
+        . '; return static fn (): array => [TrUe, FaLsE, NuLl];',
+    );
+
+    try {
+        $original = requireClosureFile($path);
+        $restored = evaluateClosureExpression(VarExport::withDefaults()->export($original));
+        expect($original())->toBe([true, false, null])
+            ->and($restored())->toBe([true, false, null]);
+    } finally {
+        unlink($path);
+    }
+});

@@ -33,6 +33,7 @@ it('rejects direct access to the compiler halt offset tied to the provider file'
     'fully qualified constant' => ['', '\__COMPILER_HALT_OFFSET__'],
     'namespaced fallback' => ['namespace ComponentaHaltOffset; ', '__COMPILER_HALT_OFFSET__'],
     'constant function' => ['', 'constant("__COMPILER_HALT_OFFSET__")'],
+    'mixed-case constant function' => ['', 'CoNsTaNt("__COMPILER_HALT_OFFSET__")'],
     'qualified constant function' => ['namespace ComponentaHaltOffset; ', '\constant("__COMPILER_HALT_OFFSET__")'],
     'aliased constant function' => ['namespace ComponentaHaltOffset; use function constant as readConstant; ', 'readConstant("__COMPILER_HALT_OFFSET__")'],
     'named argument' => ['', 'constant(name: "__COMPILER_HALT_OFFSET__")'],
@@ -71,6 +72,7 @@ it('rejects literal defined lookups of the compiler halt offset in the source fi
     }
 })->with([
     'global' => ['', 'defined("\\\\__COMPILER_HALT_OFFSET__")'],
+    'mixed-case defined function' => ['', 'DeFiNeD("\\\\__COMPILER_HALT_OFFSET__")'],
     'alias' => ['namespace ComponentaHaltDefined; use function defined as hasConstant; ', 'hasConstant("\\\\__COMPILER_HALT_OFFSET__")'],
     'named argument' => ['', 'defined(constant_name: "\\\\__COMPILER_HALT_OFFSET__")'],
 ]);
