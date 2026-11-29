@@ -66,7 +66,6 @@ final class ClosureExpressionBuilder
             filename: $reflection->getFileName() ?: null,
             line: $reflection->getStartLine() ?: null,
         );
-        $node = $this->isolateUnboundClosure($node, $reflection);
         $node = $this->restoreRuntimeScope($node, $reflection);
         $node = $this->guardStrictTypes($node, $sourceUsesStrictTypes);
 
@@ -160,20 +159,6 @@ PHP, $sourceMode, $sourceMode, $sourceMode));
         }
 
         return $variables;
-    }
-
-    private function isolateUnboundClosure(
-        Node\Expr $node,
-        ReflectionFunction $reflection,
-    ): Node\Expr {
-        if ($reflection->isStatic() || $reflection->getClosureUsedVariables() !== []) {
-            return $node;
-        }
-
-        return new FuncCall(new ClosureNode([
-            'static' => true,
-            'stmts' => [new Return_($node)],
-        ]));
     }
 
     private function restoreRuntimeScope(

@@ -249,6 +249,7 @@ it('isolates non-static closures from the object evaluating the expression', fun
     $reflection = new ReflectionFunction($restored);
 
     expect($reflection->getClosureThis())->toBeNull()
+        ->and($reflection->isStatic())->toBe((new ReflectionFunction($closure))->isStatic())
         ->and($reflection->getClosureScopeClass()?->getName())->toBe($expectedScope)
         ->and($reflection->getClosureCalledClass()?->getName())->toBe($expectedScope)
         ->and($restored(...$arguments))->toBe($expected);
@@ -263,6 +264,33 @@ it('isolates non-static closures from the object evaluating the expression', fun
         42,
         ScopedClosureFactory::class,
     ],
+]);
+
+it('preserves subsequent object binding of a non-static closure loaded from an object context', function (
+    Closure $original,
+    object $instance,
+    ?string $scope,
+): void {
+    $expression = VarExport::withDefaults()->export($original);
+    $restored = new ObjectContextExpressionEvaluator()->evaluateClosure($expression);
+    $nativeBound = $original->bindTo($instance, $scope);
+    $restoredBound = $restored->bindTo($instance, $scope);
+
+    if (!$nativeBound instanceof Closure || !$restoredBound instanceof Closure) {
+        throw new LogicException('Expected both closures to remain bindable.');
+    }
+
+    $nativeReflection = new ReflectionFunction($nativeBound);
+    $restoredReflection = new ReflectionFunction($restoredBound);
+
+    expect($restoredReflection->getClosureThis())->toBe($instance)
+        ->and($restoredReflection->isStatic())->toBeFalse()
+        ->and($restoredReflection->getClosureScopeClass()?->getName())->toBe($nativeReflection->getClosureScopeClass()?->getName())
+        ->and($restoredReflection->getClosureCalledClass()?->getName())->toBe($nativeReflection->getClosureCalledClass()?->getName())
+        ->and($restoredBound(41))->toBe($nativeBound(41));
+})->with([
+    'unscoped' => [nonStaticUnboundClosure(), new \stdClass(), null],
+    'named scope' => [ScopedClosureFactory::makeNonStatic(), new ScopedClosureFactory(), ScopedClosureFactory::class],
 ]);
 
 it('rejects a closure whose late-static called scope differs from its lexical scope', function (): void {
