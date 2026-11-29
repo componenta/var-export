@@ -1,0 +1,53 @@
+<?php
+
+declare(strict_types=1);
+
+namespace Componenta\VarExport\Tests\Integration;
+
+use Componenta\VarExport\Exception\ExportException;
+use Componenta\VarExport\VarExport;
+
+use function Componenta\VarExport\Tests\Support\createTemporaryPhpFile;
+use function Componenta\VarExport\Tests\Support\evaluateClosureExpression;
+use function Componenta\VarExport\Tests\Support\requireClosureFile;
+
+it('rejects direct access to the compiler halt offset tied to the provider file', function (
+    string $prefix,
+    string $expression,
+): void {
+    $header = '<?php declare(strict_types=1); ' . $prefix
+        . 'return static fn (): int => ' . $expression . '; __halt_compiler();';
+    $path = createTemporaryPhpFile('componenta-halt-offset-', $header . 'payload');
+    $exporter = VarExport::withDefaults();
+
+    try {
+        $original = requireClosureFile($path);
+        expect($original())->toBe(strlen($header));
+        expect(fn (): string => $exporter->export($original))
+            ->toThrow(ExportException::class, '__COMPILER_HALT_OFFSET__');
+    } finally {
+        unlink($path);
+    }
+})->with([
+    'global constant' => ['', '__COMPILER_HALT_OFFSET__'],
+    'fully qualified constant' => ['', '\__COMPILER_HALT_OFFSET__'],
+    'namespaced fallback' => ['namespace ComponentaHaltOffset; ', '__COMPILER_HALT_OFFSET__'],
+    'constant function' => ['', 'constant("__COMPILER_HALT_OFFSET__")'],
+    'qualified constant function' => ['namespace ComponentaHaltOffset; ', '\constant("__COMPILER_HALT_OFFSET__")'],
+    'aliased constant function' => ['namespace ComponentaHaltOffset; use function constant as readConstant; ', 'readConstant("__COMPILER_HALT_OFFSET__")'],
+    'named argument' => ['', 'constant(name: "__COMPILER_HALT_OFFSET__")'],
+]);
+
+it('does not reject a portable closure merely because its provider contains a compiler halt directive', function (): void {
+    $path = createTemporaryPhpFile(
+        'componenta-halt-portable-',
+        '<?php declare(strict_types=1); return static fn (): int => 42; __halt_compiler();payload',
+    );
+
+    try {
+        $restored = evaluateClosureExpression(VarExport::withDefaults()->export(requireClosureFile($path)));
+        expect($restored())->toBe(42);
+    } finally {
+        unlink($path);
+    }
+});

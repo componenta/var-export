@@ -14,6 +14,7 @@ use PhpParser\Node\Expr\Variable;
 use PhpParser\Node\Name;
 use PhpParser\Node\Name\FullyQualified;
 use PhpParser\Node\Scalar\MagicConst;
+use PhpParser\Node\Scalar\String_;
 use PhpParser\Node\Stmt\ClassLike;
 use PhpParser\Node\Stmt\Function_;
 use PhpParser\Node\Stmt\InlineHTML;
@@ -70,6 +71,15 @@ final class ClosurePortabilityAnalyzer extends NodeVisitorAbstract
 
         if ($node instanceof FuncCall && $node->name instanceof Name) {
             $node->name = $this->resolveFunction($node->name, $node);
+            if (strtolower($node->name->toString()) === 'constant') {
+                $argument = $node->args[0] ?? null;
+                if ($argument instanceof Node\Arg
+                    && $argument->value instanceof String_
+                    && ltrim($argument->value->value, '\\') === '__COMPILER_HALT_OFFSET__'
+                ) {
+                    throw $this->failure('__COMPILER_HALT_OFFSET__ is source-context dependent', $node);
+                }
+            }
         }
 
         if ($node instanceof ConstFetch) {
@@ -121,6 +131,10 @@ final class ClosurePortabilityAnalyzer extends NodeVisitorAbstract
 
     private function resolveConstant(Name $name, Node $node): Name
     {
+        if ($name->toString() === '__COMPILER_HALT_OFFSET__') {
+            throw $this->failure('__COMPILER_HALT_OFFSET__ is source-context dependent', $node);
+        }
+
         if (in_array(strtolower($name->toString()), ['true', 'false', 'null'], true)) {
             return $name;
         }
