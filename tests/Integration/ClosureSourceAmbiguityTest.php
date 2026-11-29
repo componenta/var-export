@@ -1,0 +1,100 @@
+<?php
+
+declare(strict_types=1);
+
+namespace Componenta\VarExport\Tests\Integration;
+
+use Closure;
+use Componenta\VarExport\Exception\ExportException;
+use Componenta\VarExport\Tests\Fixture\ClosurePayloadAttribute;
+use Componenta\VarExport\VarExport;
+
+use function Componenta\VarExport\Tests\Support\createTemporaryPhpFile;
+use function Componenta\VarExport\Tests\Support\evaluateClosureExpression;
+
+it('does not select a different same-line closure when metadata cannot disambiguate a folded default', function (): void {
+    $path = createTemporaryPhpFile(
+        'componenta-ambiguous-default-',
+        '<?php declare(strict_types=1); return ['
+        . 'static fn ($value = 1 + 1): int => 11, static fn ($value = 2): int => 22];',
+    );
+
+    try {
+        $closures = require $path;
+        if (!is_array($closures) || !($closures[0] ?? null) instanceof Closure || !($closures[1] ?? null) instanceof Closure) {
+            throw new \LogicException('Expected two closures.');
+        }
+
+        $exporter = VarExport::withDefaults();
+        expect($closures[0]())->toBe(11)
+            ->and($closures[1]())->toBe(22)
+            ->and(fn (): string => $exporter->export($closures[0]))->toThrow(ExportException::class, 'ambiguous')
+            ->and(fn (): string => $exporter->export($closures[1]))->toThrow(ExportException::class, 'ambiguous');
+    } finally {
+        unlink($path);
+    }
+});
+
+it('does not select a different same-line closure when metadata cannot disambiguate a folded attribute', function (): void {
+    $attribute = '\\' . ClosurePayloadAttribute::class;
+    $path = createTemporaryPhpFile(
+        'componenta-ambiguous-attribute-',
+        '<?php declare(strict_types=1); return [#[' . $attribute . '(1 + 1)] static fn (): int => 11, '
+        . '#[' . $attribute . '(2)] static fn (): int => 22];',
+    );
+
+    try {
+        $closures = require $path;
+        if (!is_array($closures) || !($closures[0] ?? null) instanceof Closure || !($closures[1] ?? null) instanceof Closure) {
+            throw new \LogicException('Expected two closures.');
+        }
+
+        $exporter = VarExport::withDefaults();
+        expect(fn (): string => $exporter->export($closures[0]))->toThrow(ExportException::class, 'ambiguous')
+            ->and(fn (): string => $exporter->export($closures[1]))->toThrow(ExportException::class, 'ambiguous');
+    } finally {
+        unlink($path);
+    }
+});
+
+it('rules out a same-line candidate by independent capture metadata before checking defaults', function (): void {
+    $path = createTemporaryPhpFile(
+        'componenta-distinct-captures-',
+        '<?php declare(strict_types=1); $captured = 10; return ['
+        . 'static fn ($value = 1 + 1): int => $captured + $value, '
+        . 'static fn ($value = 2): int => $value];',
+    );
+
+    try {
+        $closures = require $path;
+        if (!is_array($closures) || !($closures[1] ?? null) instanceof Closure) {
+            throw new \LogicException('Expected the second closure.');
+        }
+
+        $restored = evaluateClosureExpression(VarExport::withDefaults()->export($closures[1]));
+        expect($restored())->toBe(2);
+    } finally {
+        unlink($path);
+    }
+});
+
+it('rules out a direct object attribute argument without evaluating it', function (): void {
+    $attribute = '\\' . ClosurePayloadAttribute::class;
+    $path = createTemporaryPhpFile(
+        'componenta-distinct-attribute-',
+        '<?php declare(strict_types=1); return [#[' . $attribute . '(new \stdClass())] static fn (): int => 11, '
+        . '#[' . $attribute . '(2)] static fn (): int => 22];',
+    );
+
+    try {
+        $closures = require $path;
+        if (!is_array($closures) || !($closures[1] ?? null) instanceof Closure) {
+            throw new \LogicException('Expected the second closure.');
+        }
+
+        $restored = evaluateClosureExpression(VarExport::withDefaults()->export($closures[1]));
+        expect($restored())->toBe(22);
+    } finally {
+        unlink($path);
+    }
+});

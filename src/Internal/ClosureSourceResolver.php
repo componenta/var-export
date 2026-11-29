@@ -114,6 +114,16 @@ final class ClosureSourceResolver
             );
         }
 
+        if ($deferredError !== null) {
+            throw new ExportException(
+                'Closure source is ambiguous: another candidate could not be verified safely.',
+                ['filename' => $filename, 'line' => $startLine],
+                $filename,
+                $startLine,
+                $deferredError,
+            );
+        }
+
         $strictTypes = self::sourceUsesStrictTypes($snapshot->declarations(), $matches[0], $reflection);
         // Name resolution and portability analysis may mutate the selected expression.
         // Never pass cached nodes to the expression builder.

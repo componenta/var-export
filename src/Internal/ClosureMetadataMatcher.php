@@ -20,6 +20,7 @@ use PhpParser\Node\Expr\ConstFetch;
 use PhpParser\Node\Expr\Empty_;
 use PhpParser\Node\Expr\Isset_;
 use PhpParser\Node\Expr\List_;
+use PhpParser\Node\Expr\New_;
 use PhpParser\Node\Expr\NullsafePropertyFetch;
 use PhpParser\Node\Expr\PropertyFetch;
 use PhpParser\Node\Expr\UnaryMinus;
@@ -77,7 +78,7 @@ final class ClosureMetadataMatcher
                 || $node->params[$index]->variadic !== $parameter->isVariadic()
                 || $this->nodeType($node->params[$index]->type, $reflection)
                     !== $this->reflectionType($parameter->getType(), $reflection)
-                || !$this->defaultMatches($node->params[$index]->default, $parameter, $reflection)
+                || ($node->params[$index]->default !== null) !== $parameter->isDefaultValueAvailable()
             ) {
                 return false;
             }
@@ -95,20 +96,47 @@ final class ClosureMetadataMatcher
             || !$this->matchesSignature($node, $reflection)
             || $this->nodeIsGenerator($node) !== $reflection->isGenerator()
             || $this->ownScopeContains($node, Static_::class)
-            || !$this->attributesMatch($node->attrGroups, $reflection->getAttributes(), $reflection)
             || !$this->captureMetadataMatches($node, $reflection)
         ) {
             return false;
         }
 
+        // Check independent metadata even when one value is unverifiable.
+        // A known mismatch rules this candidate out; an unverifiable but
+        // otherwise matching candidate must remain a possible source.
+        $deferredError = null;
         foreach ($reflection->getParameters() as $index => $parameter) {
-            if (!$this->attributesMatch(
-                $node->params[$index]->attrGroups,
-                $parameter->getAttributes(),
-                $reflection,
-            )) {
+            try {
+                if (!$this->defaultMatches($node->params[$index]->default, $parameter, $reflection)) {
+                    return false;
+                }
+            } catch (ExportException $error) {
+                $deferredError ??= $error;
+            }
+
+            try {
+                if (!$this->attributesMatch(
+                    $node->params[$index]->attrGroups,
+                    $parameter->getAttributes(),
+                    $reflection,
+                )) {
+                    return false;
+                }
+            } catch (ExportException $error) {
+                $deferredError ??= $error;
+            }
+        }
+
+        try {
+            if (!$this->attributesMatch($node->attrGroups, $reflection->getAttributes(), $reflection)) {
                 return false;
             }
+        } catch (ExportException $error) {
+            $deferredError ??= $error;
+        }
+
+        if ($deferredError !== null) {
+            throw $deferredError;
         }
 
         return true;
@@ -325,12 +353,28 @@ final class ClosureMetadataMatcher
             }
 
             $runtimeSyntax = self::reflectionAttributeArgumentSyntax($reflectionAttribute);
+            if ($runtimeSyntax === null) {
+                throw ExportException::nonPortableClosure(
+                    sprintf('attribute arguments for "%s" cannot be verified safely', $reflectionAttribute->getName()),
+                    $reflection->getFileName() ?: null,
+                    $reflection->getStartLine() ?: null,
+                );
+            }
+
             if (count($nodeAttribute->args) !== count($runtimeSyntax)) {
                 return false;
             }
 
             if ($nodeAttribute->args === []) {
                 continue;
+            }
+
+            foreach ($nodeAttribute->args as $argumentIndex => $argument) {
+                if ($argument->value instanceof New_
+                    && !self::reflectionExpressionMayExecute($runtimeSyntax[$argumentIndex])
+                ) {
+                    return false;
+                }
             }
 
             if (array_any($runtimeSyntax, self::reflectionExpressionMayExecute(...))) {
@@ -383,13 +427,22 @@ final class ClosureMetadataMatcher
 
     /**
      * @param ReflectionAttribute<object> $attribute
-     * @return list<string>
+     * @return list<string>|null
      */
-    private static function reflectionAttributeArgumentSyntax(ReflectionAttribute $attribute): array
+    private static function reflectionAttributeArgumentSyntax(ReflectionAttribute $attribute): ?array
     {
-        $matches = [];
-        if (preg_match_all('/^\s*Argument #\d+ \[ (.*) \]$/m', (string) $attribute, $matches) === false) {
+        $description = (string) $attribute;
+        if (preg_match('/^Attribute \[ [^\r\n]+ \]\r?\n?$/D', $description) === 1) {
             return [];
+        }
+
+        if (preg_match('/^\s*- Arguments \[(\d+)\] \{$/m', $description, $header) !== 1) {
+            return null;
+        }
+
+        $count = preg_match_all('/^\s*Argument #\d+ \[ (.*) \]$/m', $description, $matches);
+        if ($count === false || $count !== (int) $header[1]) {
+            return null;
         }
 
         return $matches[1];
@@ -419,6 +472,16 @@ final class ClosureMetadataMatcher
 
         $sourceValue = $this->sourceDefaultValue($default);
         $runtimeSyntax = self::reflectionParameterDefaultSyntax($parameter);
+        // A direct construction cannot be the source of a literal runtime
+        // default. This rules out an unrelated object-default candidate without
+        // evaluating that default or any user code.
+        if ($default instanceof New_
+            && $runtimeSyntax !== null
+            && !self::reflectionExpressionMayExecute($runtimeSyntax)
+        ) {
+            return false;
+        }
+
         if (
             !$sourceValue['verifiable']
             || $runtimeSyntax === null
