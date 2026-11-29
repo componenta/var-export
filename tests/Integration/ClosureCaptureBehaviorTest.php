@@ -303,7 +303,11 @@ it('disambiguates same-line closures by the order of explicit captures', functio
 
         $exporter = VarExport::withDefaults();
         foreach ([['a' => 11, 'b' => 22], ['b' => 22, 'a' => 11]] as $index => $expected) {
-            $original = $closures[$index];
+            $original = $closures[$index] ?? null;
+            if (!$original instanceof Closure) {
+                throw new LogicException('Expected a closure at the tested index.');
+            }
+
             $restored = evaluateClosureExpression($exporter->export($original));
 
             expect((new ReflectionFunction($original))->getClosureUsedVariables())->toBe($expected)
