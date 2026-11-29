@@ -6,6 +6,7 @@ namespace Componenta\VarExport\Tests\Integration;
 
 use Closure;
 use Componenta\VarExport\Exception\ExportException;
+use Componenta\VarExport\Tests\Fixture\ClosureMarker;
 use Componenta\VarExport\Tests\Fixture\ClosurePayloadAttribute;
 use Componenta\VarExport\VarExport;
 use LogicException;
@@ -210,3 +211,49 @@ it('rejects a closure moved from a named function into file scope', function ():
         unlink($path);
     }
 });
+
+it('retains the first unverifiable attribute diagnostic in declaration order', function (): void {
+    $first = '\\' . ClosureMarker::class;
+    $second = '\\' . ClosurePayloadAttribute::class;
+    $path = createTemporaryPhpFile(
+        'componenta-attribute-first-failure-',
+        "<?php\ndeclare(strict_types=1);\nreturn "
+        . '#[' . $first . '("a" . "b")] #[' . $second . '(1 + 1)] static fn (): int => 42;',
+    );
+
+    try {
+        $closure = requireClosureFile($path);
+        $error = sourceDiagnostic(static fn () => VarExport::withDefaults()->export($closure));
+
+        expect($error->context)->toBe([
+            'reason' => 'attribute arguments for "' . ClosureMarker::class . '" cannot be verified safely',
+        ])
+            ->and($error->getFile())->toBe($path)
+            ->and($error->getLine())->toBe(3)
+            ->and($error->getPrevious())->toBeNull();
+    } finally {
+        unlink($path);
+    }
+});
+
+it('does not count enclosing closure scopes beyond a named callable owner', function (string $kind): void {
+    $name = 'ComponentaNestedOwner' . bin2hex(random_bytes(8));
+    $declaration = match ($kind) {
+        'function' => 'function ' . $name . '(): \Closure { return static fn (): int => 42; } return ' . $name . '();',
+        'method' => 'class ' . $name . ' { public static function make(): \Closure { return static fn (): int => 42; } } return ' . $name . '::make();',
+        default => throw new LogicException('Unknown lexical owner kind.'),
+    };
+    $path = createTemporaryPhpFile(
+        'componenta-nested-lexical-owner-',
+        '<?php declare(strict_types=1); return (static function (): \Closure { ' . $declaration . ' })();',
+    );
+
+    try {
+        $original = requireClosureFile($path);
+        $restored = evaluateClosureExpression(VarExport::withDefaults()->export($original));
+        expect($original())->toBe(42)
+            ->and($restored())->toBe(42);
+    } finally {
+        unlink($path);
+    }
+})->with(['function', 'method']);

@@ -66,6 +66,7 @@ it('matches arrow functions when Zend records the following delimiter line', fun
 })->with([
     'semicolon on next line' => ["return static fn (): int => 42\n;"],
     'comments before semicolon' => ["return static fn (): int => 42 /* a\nb */\n// c\n;"],
+    'doc comment before delimiter' => ["return static fn (): int => 42\n/** delimiter comment */\n;"],
     'outer parentheses' => ["return (static fn (): int => 42\n)\n;"],
     'parenthesized body' => ["return static fn (): int => (\n42\n)\n;"],
     'array delimiter' => ["return [static fn (): int => 42\n][0];"],
