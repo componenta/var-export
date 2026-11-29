@@ -40,6 +40,7 @@ final readonly class VarExport
 
     public function export(mixed $var): string
     {
+        // @phpstan-ignore isset.initializedProperty (An aware exporter can call export during the constructor binding phase.)
         if (!isset($this->exporters)) {
             $this->failUninitialized();
         }
@@ -56,6 +57,7 @@ final readonly class VarExport
      */
     public function exportUsing(ContextualExporterInterface $exporter, mixed $var): string
     {
+        // @phpstan-ignore isset.initializedProperty (An aware exporter can call export during the constructor binding phase.)
         if (!isset($this->exporters)) {
             $this->failUninitialized();
         }

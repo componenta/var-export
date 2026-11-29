@@ -101,7 +101,7 @@ it('rejects an export attempted during awareness binding with a library exceptio
             return clone $this;
         }
 
-        public function export(mixed $var): ?string
+        public function export(mixed $var): string
         {
             return '42';
         }

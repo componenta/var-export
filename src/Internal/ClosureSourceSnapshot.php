@@ -22,7 +22,7 @@ final readonly class ClosureSourceSnapshot
 
     /**
      * @param array<array-key, Node> $statements
-     * @param array<int, Token> $tokens
+     * @param array<array-key, Token> $tokens
      */
     public function __construct(private string $source, array $statements, array $tokens)
     {
@@ -61,7 +61,7 @@ final readonly class ClosureSourceSnapshot
         return $this->declarations;
     }
 
-    /** @param array<int, Token> $tokens */
+    /** @param array<array-key, Token> $tokens */
     private static function keywordLine(ClosureNode|ArrowFunction $node, array $tokens): int
     {
         // Reflection starts at function/fn, not at an attribute or static modifier.
@@ -85,7 +85,7 @@ final readonly class ClosureSourceSnapshot
         throw new \LogicException('Unable to locate the closure keyword in the parsed source.');
     }
 
-    /** @param array<int, Token> $tokens */
+    /** @param array<array-key, Token> $tokens */
     private static function reflectionEndLine(ClosureNode|ArrowFunction $node, array $tokens): int
     {
         if ($node instanceof ClosureNode) {

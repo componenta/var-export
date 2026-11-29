@@ -110,7 +110,7 @@ it('exports a deterministic executable arrow-function expression', function (): 
     $restored = evaluateClosureExpression($expression);
 
     expect($expression)->toBe($exporter->export(simpleClosure()))
-        ->not->toContain('<?php')
+        ->and(str_contains($expression, '<?php'))->toBeFalse()
         ->and($restored(41))->toBe(42);
 });
 
@@ -120,7 +120,7 @@ it('exports a deterministic executable block closure', function (): void {
     $restored = evaluateClosureExpression($expression);
 
     expect($expression)->toBe($exporter->export(blockClosure()))
-        ->not->toContain('<?php')
+        ->and(str_contains($expression, '<?php'))->toBeFalse()
         ->and($restored(20))->toBe(42);
 });
 

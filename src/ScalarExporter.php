@@ -94,8 +94,9 @@ final readonly class ScalarExporter implements VarExportInterface
             return '"' . strtr($value, self::TEXT_ESCAPES) . '"';
         }
 
+        /** @var array<string, string>|null $binaryEscapes */
         static $binaryEscapes = null;
-        if ($binaryEscapes === null) {
+        if (!is_array($binaryEscapes)) {
             $binaryEscapes = self::TEXT_ESCAPES;
             for ($byte = 128; $byte <= 255; ++$byte) {
                 $binaryEscapes[chr($byte)] = sprintf('\\x%02X', $byte);

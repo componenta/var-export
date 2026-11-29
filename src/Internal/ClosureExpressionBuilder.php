@@ -42,7 +42,7 @@ final class ClosureExpressionBuilder
     private const int MAX_CAPTURE_DEPTH = 64;
 
     private readonly UseVariableInliner $inliner;
-    private readonly PrettyPrinter $printer;
+    private ?PrettyPrinter $printer = null;
 
     /** @var array<int, FuncCall> */
     private array $guardTemplates = [];
