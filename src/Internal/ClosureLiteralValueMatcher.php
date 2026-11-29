@@ -1,0 +1,138 @@
+<?php
+
+declare(strict_types=1);
+
+namespace Componenta\VarExport\Internal;
+
+use PhpParser\Node;
+use PhpParser\Node\Expr\Array_;
+use PhpParser\Node\Expr\ConstFetch;
+use PhpParser\Node\Expr\UnaryMinus;
+use PhpParser\Node\Expr\UnaryPlus;
+use PhpParser\Node\Scalar\Float_;
+use PhpParser\Node\Scalar\Int_;
+use PhpParser\Node\Scalar\String_;
+
+/** @internal */
+final class ClosureLiteralValueMatcher
+{
+    /** @return array{verifiable: bool, value: mixed} */
+    public static function evaluate(Node\Expr $expression): array
+    {
+        if ($expression instanceof Int_ || $expression instanceof Float_ || $expression instanceof String_) {
+            return ['verifiable' => true, 'value' => $expression->value];
+        }
+
+        if ($expression instanceof ConstFetch) {
+            $value = match (strtolower($expression->name->toString())) {
+                'true' => true,
+                'false' => false,
+                'null' => null,
+                default => $expression,
+            };
+
+            return $value === $expression
+                ? ['verifiable' => false, 'value' => null]
+                : ['verifiable' => true, 'value' => $value];
+        }
+
+        if ($expression instanceof UnaryMinus || $expression instanceof UnaryPlus) {
+            $inner = self::evaluate($expression->expr);
+            if (!$inner['verifiable'] || !is_int($inner['value']) && !is_float($inner['value'])) {
+                return ['verifiable' => false, 'value' => null];
+            }
+
+            return [
+                'verifiable' => true,
+                'value' => $expression instanceof UnaryMinus ? -$inner['value'] : +$inner['value'],
+            ];
+        }
+
+        if (!$expression instanceof Array_) {
+            return ['verifiable' => false, 'value' => null];
+        }
+
+        $value = [];
+        foreach ($expression->items as $item) {
+            if ($item === null || $item->unpack || $item->byRef) {
+                return ['verifiable' => false, 'value' => null];
+            }
+
+            $itemValue = self::evaluate($item->value);
+            if (!$itemValue['verifiable']) {
+                return ['verifiable' => false, 'value' => null];
+            }
+
+            if ($item->key === null) {
+                if (array_key_exists(PHP_INT_MAX, $value)) {
+                    return ['verifiable' => false, 'value' => null];
+                }
+
+                $value[] = $itemValue['value'];
+
+                continue;
+            }
+
+            $key = self::evaluate($item->key);
+            if (!$key['verifiable']) {
+                return ['verifiable' => false, 'value' => null];
+            }
+
+            $index = $key['value'];
+            if ($index === null) {
+                $index = '';
+            } elseif (is_bool($index)) {
+                $index = (int) $index;
+            } elseif (is_float($index) && is_finite($index) && (float) (int) $index === $index) {
+                // Only lossless integer conversion is free of PHP diagnostics.
+                $index = (int) $index;
+            }
+
+            if (!is_int($index) && !is_string($index)) {
+                return ['verifiable' => false, 'value' => null];
+            }
+
+            $value[$index] = $itemValue['value'];
+        }
+
+        return ['verifiable' => true, 'value' => $value];
+    }
+
+    public static function sameValue(mixed $left, mixed $right): bool
+    {
+        if (is_float($left) && is_float($right)) {
+            if (is_nan($left) || is_nan($right)) {
+                return is_nan($left) && is_nan($right);
+            }
+
+            return pack('d', $left) === pack('d', $right);
+        }
+
+        if (is_array($left) && is_array($right)) {
+            if (array_keys($left) !== array_keys($right)) {
+                return false;
+            }
+
+            foreach ($left as $key => $value) {
+                if (!self::sameValue($value, $right[$key])) {
+                    return false;
+                }
+            }
+
+            return true;
+        }
+
+        return $left === $right;
+    }
+
+    public static function reflectionExpressionMayExecute(string $expression): bool
+    {
+        foreach (\PhpToken::tokenize('<?php ' . $expression) as $token) {
+            if ($token->is([T_NEW, T_DOUBLE_COLON])) {
+                return true;
+            }
+        }
+
+        return false;
+    }
+}

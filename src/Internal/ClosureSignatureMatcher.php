@@ -1,0 +1,296 @@
+<?php
+
+declare(strict_types=1);
+
+namespace Componenta\VarExport\Internal;
+
+use Componenta\VarExport\Exception\ExportException;
+use PhpParser\Node;
+use PhpParser\Node\ComplexType;
+use PhpParser\Node\Expr\ArrowFunction;
+use PhpParser\Node\Expr\ClassConstFetch;
+use PhpParser\Node\Expr\Closure as ClosureNode;
+use PhpParser\Node\Expr\ConstFetch;
+use PhpParser\Node\Expr\New_;
+use PhpParser\Node\Expr\Variable;
+use PhpParser\Node\Identifier;
+use PhpParser\Node\IntersectionType;
+use PhpParser\Node\Name;
+use PhpParser\Node\NullableType;
+use PhpParser\Node\UnionType;
+use ReflectionFunction;
+use ReflectionIntersectionType;
+use ReflectionNamedType;
+use ReflectionParameter;
+use ReflectionType;
+use ReflectionUnionType;
+
+/** @internal */
+final class ClosureSignatureMatcher
+{
+    /** @param list<ReflectionParameter> $parameters */
+    public static function matchesShape(
+        ClosureNode|ArrowFunction $node,
+        ReflectionFunction $reflection,
+        array $parameters,
+    ): bool {
+        if (
+            (bool) $node->static !== $reflection->isStatic()
+            || (bool) $node->byRef !== $reflection->returnsReference()
+            || count($node->params) !== $reflection->getNumberOfParameters()
+            || self::nodeType($node->returnType, $reflection)
+                !== self::reflectionType($reflection->getReturnType(), $reflection)
+        ) {
+            return false;
+        }
+
+        foreach ($parameters as $index => $parameter) {
+            $variable = $node->params[$index]->var;
+            if (
+                !$variable instanceof Variable
+                || !is_string($variable->name)
+                || $variable->name !== $parameter->getName()
+                || $node->params[$index]->byRef !== $parameter->isPassedByReference()
+                || $node->params[$index]->variadic !== $parameter->isVariadic()
+                || self::nodeType($node->params[$index]->type, $reflection)
+                    !== self::reflectionType($parameter->getType(), $reflection)
+                || ($node->params[$index]->default !== null) !== $parameter->isDefaultValueAvailable()
+            ) {
+                return false;
+            }
+        }
+
+        return true;
+    }
+
+    public static function matchesDefault(
+        ?Node\Expr $default,
+        ReflectionParameter $parameter,
+        ReflectionFunction $reflection,
+    ): bool {
+        if (($default !== null) !== $parameter->isDefaultValueAvailable()) {
+            return false;
+        }
+
+        if ($default === null) {
+            return true;
+        }
+
+        if ($parameter->isDefaultValueConstant()) {
+            $runtimeName = $parameter->getDefaultValueConstantName();
+            $sourceName = self::constantDefaultName($default);
+
+            return is_string($runtimeName)
+                && $sourceName !== null
+                && ltrim($runtimeName, '\\') === ltrim($sourceName, '\\');
+        }
+
+        $sourceValue = ClosureLiteralValueMatcher::evaluate($default);
+        $runtimeSyntax = self::reflectionParameterDefaultSyntax($parameter);
+        // A direct construction cannot be the source of a literal runtime
+        // default. This rules out an unrelated object-default candidate without
+        // evaluating that default or any user code.
+        if ($default instanceof New_
+            && $runtimeSyntax !== null
+            && !ClosureLiteralValueMatcher::reflectionExpressionMayExecute($runtimeSyntax)
+        ) {
+            return false;
+        }
+
+        if (
+            !$sourceValue['verifiable']
+            || $runtimeSyntax === null
+            || ClosureLiteralValueMatcher::reflectionExpressionMayExecute($runtimeSyntax)
+        ) {
+            throw ExportException::nonPortableClosure(
+                sprintf(
+                    'parameter default for $%s cannot be verified without executing user code',
+                    $parameter->getName(),
+                ),
+                $reflection->getFileName() ?: null,
+                $reflection->getStartLine() ?: null,
+            );
+        }
+
+        try {
+            $runtimeValue = $parameter->getDefaultValue();
+        } catch (\Error | \ReflectionException $error) {
+            throw new ExportException(
+                sprintf('Cannot verify runtime default for parameter $%s.', $parameter->getName()),
+                ['parameter' => $parameter->getName()],
+                $reflection->getFileName() ?: null,
+                $reflection->getStartLine() ?: null,
+                $error,
+            );
+        }
+
+        $expected = $sourceValue['value'];
+        if (is_int($expected) && self::promotesIntegerDefault($parameter->getType())) {
+            $expected = (float) $expected;
+        }
+
+        return ClosureLiteralValueMatcher::sameValue($runtimeValue, $expected);
+    }
+
+    private static function nodeType(
+        null|Identifier|Name|ComplexType $type,
+        ReflectionFunction $reflection,
+    ): ?string {
+        if ($type === null) {
+            return null;
+        }
+
+        if ($type instanceof NullableType) {
+            return self::typeSet('union', [
+                'null',
+                self::nodeType($type->type, $reflection) ?? '',
+            ]);
+        }
+
+        if ($type instanceof UnionType || $type instanceof IntersectionType) {
+            $members = [];
+            foreach ($type->types as $member) {
+                $name = self::nodeType($member, $reflection) ?? '';
+                if ($type instanceof UnionType && $name === 'iterable') {
+                    $members[] = 'Traversable';
+                    $members[] = 'array';
+
+                    continue;
+                }
+
+                $members[] = $name;
+            }
+
+            return self::typeSet($type instanceof UnionType ? 'union' : 'intersection', $members);
+        }
+
+        if ($type instanceof Identifier) {
+            return strtolower($type->name);
+        }
+
+        if (!$type instanceof Name) {
+            throw new \LogicException(sprintf('Unsupported parser type node %s.', $type::class));
+        }
+
+        $name = $type->toString();
+        if (strtolower($name) === 'self') {
+            return $reflection->getClosureScopeClass()?->getName() ?? 'self';
+        }
+
+        if (strtolower($name) === 'parent') {
+            $parent = $reflection->getClosureScopeClass()?->getParentClass();
+
+            return $parent === null || $parent === false ? 'parent' : $parent->getName();
+        }
+
+        return ltrim($name, '\\');
+    }
+
+    private static function reflectionType(?ReflectionType $type, ReflectionFunction $reflection): ?string
+    {
+        if ($type === null) {
+            return null;
+        }
+
+        if ($type instanceof ReflectionUnionType || $type instanceof ReflectionIntersectionType) {
+            return self::typeSet(
+                $type instanceof ReflectionUnionType ? 'union' : 'intersection',
+                array_values(array_map(
+                    fn (ReflectionType $member): string => self::reflectionType($member, $reflection) ?? '',
+                    $type->getTypes(),
+                )),
+            );
+        }
+
+        if (!$type instanceof ReflectionNamedType) {
+            return (string) $type;
+        }
+
+        $name = $type->isBuiltin()
+            ? strtolower($type->getName())
+            : ltrim($type->getName(), '\\');
+        if ($name === 'self') {
+            $name = $reflection->getClosureScopeClass()?->getName() ?? 'self';
+        } elseif ($name === 'parent') {
+            $parent = $reflection->getClosureScopeClass()?->getParentClass();
+            $name = $parent === null || $parent === false ? 'parent' : $parent->getName();
+        }
+
+        if ($type->allowsNull() && !in_array($name, ['mixed', 'null'], true)) {
+            return self::typeSet('union', ['null', $name]);
+        }
+
+        return $name;
+    }
+
+    /** @param list<string> $members */
+    private static function typeSet(string $kind, array $members): string
+    {
+        sort($members);
+
+        return sprintf('%s(%s)', $kind, implode(',', $members));
+    }
+
+    private static function promotesIntegerDefault(?ReflectionType $type): bool
+    {
+        if ($type instanceof ReflectionNamedType) {
+            return $type->getName() === 'float';
+        }
+
+        if (!$type instanceof ReflectionUnionType) {
+            return false;
+        }
+
+        $hasFloat = false;
+        foreach ($type->getTypes() as $member) {
+            if (!$member instanceof ReflectionNamedType) {
+                continue;
+            }
+
+            if ($member->getName() === 'int') {
+                return false;
+            }
+
+            if ($member->getName() === 'float') {
+                $hasFloat = true;
+            }
+        }
+
+        return $hasFloat;
+    }
+
+    private static function reflectionParameterDefaultSyntax(ReflectionParameter $parameter): ?string
+    {
+        $signature = (string) $parameter;
+        $marker = ' = ';
+        $start = strpos($signature, $marker);
+        $end = strrpos($signature, ' ]');
+        if ($start === false || $end === false) {
+            return null;
+        }
+
+        $start += strlen($marker);
+
+        return $end < $start ? null : substr($signature, $start, $end - $start);
+    }
+
+    private static function constantDefaultName(Node\Expr $default): ?string
+    {
+        if ($default instanceof ConstFetch) {
+            $namespaced = $default->name->getAttribute('namespacedName');
+
+            return $namespaced instanceof Name
+                ? $namespaced->toString()
+                : $default->name->toString();
+        }
+
+        if (!$default instanceof ClassConstFetch || !$default->class instanceof Name || !$default->name instanceof Identifier) {
+            return null;
+        }
+
+        // Reflection retains self:: and parent:: for default constants even
+        // when the class scope is known. NameResolver has already qualified
+        // ordinary class names; special class names must remain lexical.
+        return $default->class->toString() . '::' . $default->name->name;
+    }
+}

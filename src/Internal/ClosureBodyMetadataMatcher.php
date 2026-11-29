@@ -1,0 +1,308 @@
+<?php
+
+declare(strict_types=1);
+
+namespace Componenta\VarExport\Internal;
+
+use PhpParser\Node;
+use PhpParser\Node\Expr\Array_;
+use PhpParser\Node\Expr\ArrayDimFetch;
+use PhpParser\Node\Expr\ArrowFunction;
+use PhpParser\Node\Expr\Assign;
+use PhpParser\Node\Expr\AssignOp\Coalesce as CoalesceAssignment;
+use PhpParser\Node\Expr\AssignRef;
+use PhpParser\Node\Expr\BinaryOp\Coalesce;
+use PhpParser\Node\Expr\Closure as ClosureNode;
+use PhpParser\Node\Expr\Empty_;
+use PhpParser\Node\Expr\Isset_;
+use PhpParser\Node\Expr\List_;
+use PhpParser\Node\Expr\NullsafePropertyFetch;
+use PhpParser\Node\Expr\PropertyFetch;
+use PhpParser\Node\Expr\Variable;
+use PhpParser\Node\Expr\Yield_;
+use PhpParser\Node\Expr\YieldFrom;
+use PhpParser\Node\Stmt\ClassLike;
+use PhpParser\Node\Stmt\Static_;
+use ReflectionFunction;
+use ReflectionReference;
+
+/** @internal */
+final class ClosureBodyMetadataMatcher
+{
+    public static function matches(ClosureNode|ArrowFunction $node, ReflectionFunction $reflection): bool
+    {
+        return self::nodeIsGenerator($node) === $reflection->isGenerator()
+            && !self::ownScopeContains($node, Static_::class)
+            && self::captureMetadataMatches($node, $reflection);
+    }
+
+    private static function captureMetadataMatches(
+        ClosureNode|ArrowFunction $node,
+        ReflectionFunction $reflection,
+    ): bool {
+        $usedVariables = $reflection->getClosureUsedVariables();
+        $runtimeNames = array_keys($usedVariables);
+        sort($runtimeNames);
+
+        if ($node instanceof ArrowFunction) {
+            $required = self::arrowCaptureNames($node);
+            $possible = self::arrowCaptureNames($node, includeOptional: true);
+
+            return array_diff($required, $runtimeNames) === []
+                && array_diff($runtimeNames, $possible) === [];
+        }
+
+        $sourceNames = [];
+        foreach ($node->uses as $use) {
+            if (!is_string($use->var->name)) {
+                return false;
+            }
+
+            $name = $use->var->name;
+            if (!array_key_exists($name, $usedVariables)) {
+                return false;
+            }
+
+            if ($use->byRef !== (ReflectionReference::fromArrayElement($usedVariables, $name) !== null)) {
+                return false;
+            }
+
+            $sourceNames[] = $name;
+        }
+
+        sort($sourceNames);
+
+        return $sourceNames === $runtimeNames;
+    }
+
+    private static function nodeIsGenerator(ClosureNode|ArrowFunction $node): bool
+    {
+        return self::ownScopeContains($node, Yield_::class)
+            || self::ownScopeContains($node, YieldFrom::class);
+    }
+
+    /** @param class-string<Node> $nodeClass */
+    private static function ownScopeContains(Node $node, string $nodeClass): bool
+    {
+        foreach ($node->getSubNodeNames() as $subNodeName) {
+            $value = $node->{$subNodeName};
+            if ($value instanceof Node) {
+                if (self::ownScopeChildContains($value, $nodeClass)) {
+                    return true;
+                }
+
+                continue;
+            }
+
+            if (!is_array($value)) {
+                continue;
+            }
+
+            foreach ($value as $child) {
+                if ($child instanceof Node && self::ownScopeChildContains($child, $nodeClass)) {
+                    return true;
+                }
+            }
+        }
+
+        return false;
+    }
+
+    /** @param class-string<Node> $nodeClass */
+    private static function ownScopeChildContains(Node $node, string $nodeClass): bool
+    {
+        if ($node instanceof $nodeClass) {
+            return true;
+        }
+
+        if ($node instanceof Node\FunctionLike || $node instanceof ClassLike) {
+            return false;
+        }
+
+        return self::ownScopeContains($node, $nodeClass);
+    }
+
+    /** @return list<string> */
+    private static function arrowCaptureNames(ArrowFunction $node, bool $includeOptional = false): array
+    {
+        $names = [];
+        self::collectReadVariableNames($node->expr, $names, $includeOptional);
+
+        foreach ([
+            'GLOBALS',
+            '_SERVER',
+            '_GET',
+            '_POST',
+            '_FILES',
+            '_COOKIE',
+            '_SESSION',
+            '_REQUEST',
+            '_ENV',
+        ] as $automaticGlobal) {
+            unset($names[$automaticGlobal]);
+        }
+
+        foreach ($node->params as $parameter) {
+            if ($parameter->var instanceof Variable && is_string($parameter->var->name)) {
+                unset($names[$parameter->var->name]);
+            }
+        }
+
+        $names = array_keys($names);
+        sort($names);
+
+        return $names;
+    }
+
+    /**
+     * @param Node|array<mixed>|null $node
+     * @param array<string, true> $names
+     */
+    private static function collectReadVariableNames(Node|array|null $node, array &$names, bool $includeOptional = false): void
+    {
+        if ($node === null) {
+            return;
+        }
+
+        if (is_array($node)) {
+            foreach ($node as $child) {
+                if ($child instanceof Node) {
+                    self::collectReadVariableNames($child, $names, $includeOptional);
+                }
+            }
+
+            return;
+        }
+
+        if ($node instanceof Variable) {
+            if (is_string($node->name)) {
+                $names[$node->name] = true;
+            } elseif ($node->name instanceof Node) {
+                self::collectReadVariableNames($node->name, $names, $includeOptional);
+            }
+
+            return;
+        }
+
+        if ($node instanceof Assign || $node instanceof AssignRef) {
+            if ($includeOptional) {
+                self::collectReadVariableNames($node->var, $names, true);
+            } else {
+                self::collectAssignmentTargetReads($node->var, $names);
+            }
+            self::collectReadVariableNames($node->expr, $names, $includeOptional);
+
+            return;
+        }
+
+        if (!$includeOptional && $node instanceof Isset_) {
+            foreach ($node->vars as $variable) {
+                self::collectQuietAccessReads($variable, $names);
+            }
+
+            return;
+        }
+
+        if (!$includeOptional && $node instanceof Empty_) {
+            self::collectQuietAccessReads($node->expr, $names);
+
+            return;
+        }
+
+        if (!$includeOptional && $node instanceof Coalesce) {
+            self::collectQuietAccessReads($node->left, $names);
+            self::collectReadVariableNames($node->right, $names);
+
+            return;
+        }
+
+        if (!$includeOptional && $node instanceof CoalesceAssignment) {
+            self::collectQuietAccessReads($node->var, $names);
+            self::collectReadVariableNames($node->expr, $names);
+
+            return;
+        }
+
+        if ($node instanceof ClosureNode) {
+            foreach ($node->uses as $use) {
+                if (is_string($use->var->name)) {
+                    $names[$use->var->name] = true;
+                }
+            }
+
+            return;
+        }
+
+        if ($node instanceof ArrowFunction) {
+            foreach (self::arrowCaptureNames($node, $includeOptional) as $name) {
+                $names[$name] = true;
+            }
+
+            return;
+        }
+
+        foreach ($node->getSubNodeNames() as $subNodeName) {
+            $subNode = $node->{$subNodeName};
+            if ($subNode instanceof Node || is_array($subNode)) {
+                self::collectReadVariableNames($subNode, $names, $includeOptional);
+            }
+        }
+    }
+
+    /**
+     * A quiet access may read a missing base variable without an undefined-variable warning.
+     * Index and property-name expressions still have their ordinary read semantics.
+     *
+     * @param array<string, true> $names
+     */
+    private static function collectQuietAccessReads(Node\Expr $target, array &$names): void
+    {
+        if ($target instanceof Variable && is_string($target->name)) {
+            return;
+        }
+
+        if ($target instanceof ArrayDimFetch) {
+            self::collectQuietAccessReads($target->var, $names);
+            self::collectReadVariableNames($target->dim, $names);
+
+            return;
+        }
+
+        if ($target instanceof PropertyFetch || $target instanceof NullsafePropertyFetch) {
+            self::collectQuietAccessReads($target->var, $names);
+            self::collectReadVariableNames($target->name, $names);
+
+            return;
+        }
+
+        self::collectReadVariableNames($target, $names);
+    }
+
+    /** @param array<string, true> $names */
+    private static function collectAssignmentTargetReads(Node\Expr $target, array &$names): void
+    {
+        if ($target instanceof Variable) {
+            return;
+        }
+
+        if ($target instanceof ArrayDimFetch) {
+            self::collectAssignmentTargetReads($target->var, $names);
+            self::collectReadVariableNames($target->dim, $names);
+
+            return;
+        }
+
+        if ($target instanceof Array_ || $target instanceof List_) {
+            foreach ($target->items as $item) {
+                if ($item !== null) {
+                    self::collectReadVariableNames($item->key, $names);
+                    self::collectAssignmentTargetReads($item->value, $names);
+                }
+            }
+
+            return;
+        }
+
+        self::collectReadVariableNames($target, $names);
+    }
+}
