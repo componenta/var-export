@@ -31,7 +31,8 @@ it('preserves the exported closure doc comment byte for byte at the root and in 
         $expression = $exporter->export($original);
         $root = evaluateClosureExpression($expression);
         $nested = evaluateArrayExpression($exporter->export(['closure' => [$original]]));
-        $closure = $nested['closure'][0] ?? null;
+        $closures = $nested['closure'] ?? null;
+        $closure = is_array($closures) ? ($closures[0] ?? null) : null;
         if (!$closure instanceof Closure) {
             throw new LogicException('Expected the restored array to contain a closure.');
         }
