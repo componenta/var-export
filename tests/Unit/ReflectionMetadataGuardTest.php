@@ -8,6 +8,7 @@ use Componenta\VarExport\Internal\ReflectionMetadataGuard;
 use DomainException;
 use ErrorException;
 use LogicException;
+use Throwable;
 
 it('converts metadata diagnostics to exceptions and never calls the surrounding error handler', function (
     int $severity,
@@ -61,7 +62,7 @@ it('returns the exact operation result and restores the caller handler after unr
         $caught = null;
         try {
             ReflectionMetadataGuard::evaluate(static fn (): never => throw $failure);
-        } catch (DomainException $error) {
+        } catch (Throwable $error) {
             $caught = $error;
         }
 
