@@ -153,7 +153,7 @@ composer benchmark
 
 The supported test matrix is PHP 8.4 and PHP 8.5.
 
-Pest selects tests using line coverage, so a lazily initialized cache may be covered only by the first test that initializes it. To independently recheck surviving, uncovered and timed-out mutations with the entire test suite, generate an inventory and replay it in the same checkout and dependency installation:
+The mutation command and full-suite replay use the same fixed random-order seed (314159) for reproducibility; ordinary test runs retain randomized order. Pest selects tests using line coverage, so a lazily initialized cache may be covered only by the first test that initializes it. To independently recheck surviving, uncovered and timed-out mutations with the entire test suite, generate an inventory and replay it in the same checkout and dependency installation:
 
 ```bash
 COMPONENTA_MUTATION_MANIFEST=/tmp/var-export-mutations.json composer mutation

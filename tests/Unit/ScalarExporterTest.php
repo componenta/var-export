@@ -261,3 +261,31 @@ it('preserves malformed UTF-8 sequences without emitting raw invalid bytes', fun
     'valid prefix followed by invalid byte' => ["å\xFF", '"\xC3\xA5\xFF"'],
     'valid sequence after invalid byte' => ["\xFFå", '"\xFF\xC3\xA5"'],
 ]);
+
+it('uses the shorter round-tripping float representation without rounding the value', function (
+    float $value,
+    string $expected,
+): void {
+    $expression = requireExpression(new ScalarExporter()->export($value));
+
+    expect($expression)->toBe($expected)
+        ->and(pack('d', evaluateFloatExpression($expression)))->toBe(pack('d', $value));
+})->with([
+    'short positive fraction' => [0.1, '0.1'],
+    'short negative fraction' => [-0.1, '-0.1'],
+    'short fraction with binary rounding' => [0.3, '0.3'],
+    'seventeen digits needed near one' => [1.0000000000000002, '1.0000000000000002'],
+    'seventeen digits needed for a fraction' => [1.2345678901234567, '1.2345678901234567'],
+]);
+
+it('keeps ordinary printable spaces and punctuation in canonical string expressions', function (string $value, string $expected): void {
+    $expression = requireExpression(new ScalarExporter()->export($value));
+
+    expect($expression)->toBe($expected)
+        ->and(evaluateExpression($expression))->toBe($value);
+})->with([
+    'spaces at both ends' => [' hello world ', '" hello world "'],
+    'spaces beside control bytes' => [" \n \t ", '" \n \t "'],
+    'spaces beside invalid UTF-8 bytes' => [" \xFF ", '" \xFF "'],
+    'printable Unicode' => [' hello å 漢 ', '" hello å 漢 "'],
+]);

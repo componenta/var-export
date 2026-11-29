@@ -591,3 +591,56 @@ it('matches reflected union signatures independently of builtin type position in
     'string' => ['string', 'value'],
     'true' => ['true', true],
 ])->with([false, true]);
+
+it('preserves lexical late-static return types and their reflected union order', function (string $type): void {
+    $class = 'ComponentaLateStaticSignature' . bin2hex(random_bytes(8));
+    $path = createTemporaryPhpFile(
+        'componenta-static-return-type-',
+        '<?php declare(strict_types=1); class ' . $class
+        . ' { public static function make(): \Closure { return static fn (): ' . $type . ' => new static(); } }'
+        . ' return ' . $class . '::make();',
+    );
+
+    try {
+        $original = requireClosureFile($path);
+        $restored = evaluateClosureExpression(VarExport::withDefaults()->export($original));
+        $native = new ReflectionFunction($original);
+        $actual = new ReflectionFunction($restored);
+        $value = $restored();
+
+        expect($value)->toBeInstanceOf($class)
+            ->and($value)->toEqual($original())
+            ->and((string) $actual->getReturnType())->toBe((string) $native->getReturnType())
+            ->and($actual->getClosureScopeClass()?->getName())->toBe($class);
+    } finally {
+        unlink($path);
+    }
+})->with([
+    'uppercase static' => ['STATIC'],
+    'static before scalar' => ['STATIC|int'],
+    'scalar before static' => ['int|STATIC'],
+    'static before named and scalar' => ['STATIC|\Countable|int'],
+]);
+
+it('normalizes object union ordering while preserving the reflected parameter and return types', function (string $type): void {
+    $path = createTemporaryPhpFile(
+        'componenta-object-union-',
+        '<?php declare(strict_types=1); return static fn (' . $type . ' $value): ' . $type . ' => $value;',
+    );
+
+    try {
+        $original = requireClosureFile($path);
+        $restored = evaluateClosureExpression(VarExport::withDefaults()->export($original));
+        $native = new ReflectionFunction($original);
+        $actual = new ReflectionFunction($restored);
+        $object = new \stdClass();
+
+        expect($restored($object))->toBe($object)
+            ->and($restored(42))->toBe(42)
+            ->and($restored('value'))->toBe('value')
+            ->and((string) $actual->getParameters()[0]->getType())->toBe((string) $native->getParameters()[0]->getType())
+            ->and((string) $actual->getReturnType())->toBe((string) $native->getReturnType());
+    } finally {
+        unlink($path);
+    }
+})->with(['OBJECT|string|int', 'string|int|object', 'int|object|string']);

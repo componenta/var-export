@@ -87,3 +87,61 @@ it('preserves lexical self and parent class constant defaults', function (): voi
         ->and($parameters[0]->getDefaultValueConstantName())->toBe('self::DEFAULT_VALUE')
         ->and($parameters[1]->getDefaultValueConstantName())->toBe('parent::DEFAULT_VALUE');
 });
+
+it('preserves the distinction between overflowing float literals and named constant defaults', function (
+    string $default,
+    float $expected,
+    bool $constant,
+): void {
+    $path = createTemporaryPhpFile(
+        'componenta-overflow-default-',
+        '<?php declare(strict_types=1); return static fn (float $value = ' . $default . '): float => $value;',
+    );
+
+    try {
+        $original = requireClosureFile($path);
+        $restored = evaluateClosureExpression(VarExport::withDefaults()->export($original));
+        $native = (new ReflectionFunction($original))->getParameters()[0];
+        $actual = (new ReflectionFunction($restored))->getParameters()[0];
+
+        expect($native->isDefaultValueConstant())->toBe($constant)
+            ->and($actual->isDefaultValueConstant())->toBe($constant)
+            ->and($actual->getDefaultValueConstantName())->toBe($native->getDefaultValueConstantName())
+            ->and($actual->getDefaultValue())->toBe($expected)
+            ->and($restored())->toBe($expected)
+            ->and($original())->toBe($expected);
+    } finally {
+        unlink($path);
+    }
+})->with([
+    'positive overflow literal' => ['1e999', INF, false],
+    'negative overflow literal' => ['-1e999', -INF, false],
+    'named positive infinity' => ['\INF', INF, true],
+]);
+
+it('rejects stale source changing an overflowing literal default into a named constant or vice versa', function (
+    string $before,
+    string $after,
+): void {
+    $prefix = '<?php declare(strict_types=1); return static fn (float $value = ';
+    $suffix = '): float => $value;';
+    $path = createTemporaryPhpFile('componenta-overflow-default-stale-', $prefix . $before . $suffix);
+
+    try {
+        $original = requireClosureFile($path);
+        overwriteFile($path, $prefix . $after . $suffix);
+
+        $current = requireClosureFile($path);
+        expect($original())->toBe(INF)
+            ->and($current())->toBe(INF)
+            ->and((new ReflectionFunction($original))->getParameters()[0]->isDefaultValueConstant())
+            ->not->toBe((new ReflectionFunction($current))->getParameters()[0]->isDefaultValueConstant())
+            ->and(fn (): string => VarExport::withDefaults()->export($original))
+            ->toThrow(ExportException::class);
+    } finally {
+        unlink($path);
+    }
+})->with([
+    'literal to constant' => ['1e999', '\INF'],
+    'constant to literal' => ['\INF', '1e999'],
+]);
