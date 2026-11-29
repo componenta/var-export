@@ -20,73 +20,15 @@ jobs:
           coverage: xdebug
           tools: composer:v2
       - run: composer update --prefer-dist --no-interaction
-      - name: Inspect the coverage-based filter for a known incorrect mutation
+      - name: Replay a known false-negative mutation
         shell: bash
+        env:
+          COMPONENTA_MUTATION_MANIFEST: ${{ runner.temp }}/probe-mutations.json
         run: |
-          vendor/bin/pest --compact --coverage-php="$RUNNER_TEMP/probe-coverage.php"
-          php <<'PHP'
-          <?php
-          declare(strict_types=1);
-          require 'vendor/autoload.php';
-          $tmp = getenv('RUNNER_TEMP');
-          $source = realpath('src/ScalarExporter.php');
-          $contents = file_get_contents($source);
-          $lines = explode("\n", $contents);
-          $line = null;
-          foreach ($lines as $index => $text) {
-              if (trim($text) === 'return $escapes;') {
-                  $line = $index + 1;
-                  break;
-              }
-          }
-          if ($line === null) {
-              throw new RuntimeException('Expected the escape-table return statement.');
-          }
-          $mutant = str_replace('return $escapes;', 'return [];', $contents, $count);
-          if ($count !== 1) {
-              throw new RuntimeException('Expected exactly one mutation.');
-          }
-          file_put_contents($tmp . '/probe-mutant.php', $mutant);
-          $coverage = require $tmp . '/probe-coverage.php';
-          $tests = $coverage->getData()->lineCoverage()[$source][$line] ?? [];
-          if ($tests === []) {
-              throw new RuntimeException('Expected the existing scalar tests to cover the return statement.');
-          }
-          $filters = [];
-          foreach ($tests as $test) {
-              if (!preg_match('/\\\\([a-zA-Z0-9]*)::(__pest_evaluable_)?([^#]*)"?/', $test, $matches)) {
-                  throw new RuntimeException('Cannot reproduce the installed mutation filter for ' . $test);
-              }
-              $filters[] = $matches[1] . '::(.*)' . ($matches[2] === '__pest_evaluable_'
-                  ? str_replace(['__', '_'], ['.{1,2}', '.'], $matches[3])
-                  : $matches[3]);
-          }
-          $filter = '"' . implode('|', array_unique($filters)) . '"';
-          file_put_contents($tmp . '/probe-filter.txt', $filter);
-          echo 'Coverage IDs: ', count($tests), PHP_EOL;
-          echo 'Unique filters: ', count(array_unique($filters)), PHP_EOL;
-          echo 'Sample coverage IDs: ', json_encode(array_slice($tests, 0, 5), JSON_THROW_ON_ERROR), PHP_EOL;
-          echo 'Filter regex valid: ', var_export(@preg_match($filter, ''), true), PHP_EOL;
-          PHP
-
-          filter="$(cat "$RUNNER_TEMP/probe-filter.txt")"
-          vendor/bin/pest "--filter=$filter" --list-tests > "$RUNNER_TEMP/probe-selected.txt"
-          echo 'Selected tests:'
-          head -n 20 "$RUNNER_TEMP/probe-selected.txt"
-          echo "Selected list lines: $(wc -l < "$RUNNER_TEMP/probe-selected.txt")"
           set +e
-          PEST_MUTATION_TESTING="$PWD/src/ScalarExporter.php" PEST_MUTATION_FILE="$RUNNER_TEMP/probe-mutant.php" vendor/bin/pest "--filter=$filter" --bail --compact
-          filtered_status=$?
-          PEST_MUTATION_TESTING="$PWD/src/ScalarExporter.php" PEST_MUTATION_FILE="$RUNNER_TEMP/probe-mutant.php" vendor/bin/pest tests/Unit/ScalarExporterTest.php --bail --compact
-          wrapper_status=$?
-          cp src/ScalarExporter.php "$RUNNER_TEMP/probe-original.php"
-          trap 'cp "$RUNNER_TEMP/probe-original.php" src/ScalarExporter.php' EXIT
-          cp "$RUNNER_TEMP/probe-mutant.php" src/ScalarExporter.php
-          vendor/bin/pest tests/Unit/ScalarExporterTest.php --bail --compact
-          direct_status=$?
-          cp "$RUNNER_TEMP/probe-original.php" src/ScalarExporter.php
+          vendor/bin/pest --mutate --path=src --everything --min=90 --compact --id=9202acb4e19b293b --random-order-seed=1795974674
+          pest_status=$?
           set -e
-          echo "Coverage-filtered wrapper exit: $filtered_status"
-          echo "Targeted wrapper exit: $wrapper_status"
-          echo "Direct source mutation exit: $direct_status"
-          test "$direct_status" -ne 0
+          echo "Pest exit: $pest_status"
+          test -s "$COMPONENTA_MUTATION_MANIFEST"
+          composer mutation:recheck -- "$COMPONENTA_MUTATION_MANIFEST"
