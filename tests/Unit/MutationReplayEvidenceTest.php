@@ -1,0 +1,149 @@
+<?php
+
+declare(strict_types=1);
+
+namespace Componenta\VarExport\Tests\Unit;
+
+use Componenta\VarExport\Tests\Support\MutationInventory;
+use Componenta\VarExport\Tests\Support\MutationReplayEvidence;
+use RuntimeException;
+
+it('accepts a complete clean report regardless of the order of its test cases', function (): void {
+    $baseline = MutationReplayEvidence::read(<<<'XML'
+<testsuites><testsuite>
+    <testcase class="FirstTest" name="one"/>
+    <testcase class="SecondTest" name="two"/>
+    <testcase class="SecondTest" name="optional"><skipped/></testcase>
+</testsuite></testsuites>
+XML);
+    $reordered = MutationReplayEvidence::read(<<<'XML'
+<testsuites><testsuite>
+    <testcase class="SecondTest" name="optional"><skipped/></testcase>
+    <testcase class="SecondTest" name="two"/>
+    <testcase class="FirstTest" name="one"/>
+</testsuite></testsuites>
+XML);
+
+    expect($baseline)->toBe([
+        'FirstTest::one' => 'passed',
+        'SecondTest::optional' => 'skipped',
+        'SecondTest::two' => 'passed',
+    ])->and(MutationReplayEvidence::classify(0, $baseline))->toBe('passed')
+        ->and(MutationReplayEvidence::classify(0, $reordered, $baseline))->toBe('passed');
+});
+
+it('counts only a failure of a previously passing test as a confirmed detection', function (
+    int $exitCode,
+    string $report,
+    string $expected,
+): void {
+    $baseline = MutationReplayEvidence::read(
+        '<testsuites><testsuite><testcase class="Example" name="one"/>'
+        . '<testcase class="Example" name="two"/><testcase class="Example" name="optional"><skipped/></testcase>'
+        . '</testsuite></testsuites>',
+    );
+    $cases = MutationReplayEvidence::read('<testsuites><testsuite>' . $report . '</testsuite></testsuites>');
+
+    expect($baseline)->not->toBeNull()
+        ->and(MutationReplayEvidence::classify($exitCode, $cases, $baseline))->toBe($expected);
+})->with([
+    'known failed test with bail' => [1, '<testcase class="Example" name="one"><failure/></testcase>', 'detected'],
+    'known errored test with bail' => [2, '<testcase class="Example" name="two"><error/></testcase>', 'detected'],
+    'unknown failed test' => [1, '<testcase class="Other" name="one"><failure/></testcase>', 'unverified'],
+    'previously skipped test fails' => [1, '<testcase class="Example" name="optional"><failure/></testcase>', 'unverified'],
+    'passing test is now skipped' => [0, '<testcase class="Example" name="one"><skipped/></testcase>', 'unverified'],
+    'process fails without failed tests' => [1, '<testcase class="Example" name="one"/>', 'unverified'],
+    'process crashes' => [139, '<testcase class="Example" name="one"><failure/></testcase>', 'unverified'],
+    'success despite failure' => [0, '<testcase class="Example" name="one"><failure/></testcase>', 'unverified'],
+    'partial passing suite' => [0, '<testcase class="Example" name="one"/>', 'unverified'],
+    'same count but different identities' => [
+        0,
+        '<testcase class="Example" name="one"/><testcase class="Example" name="other"/>'
+        . '<testcase class="Example" name="optional"><skipped/></testcase>',
+        'unverified',
+    ],
+]);
+
+it('rejects malformed, duplicate or incomplete report entries', function (string $xml): void {
+    expect(MutationReplayEvidence::read($xml))->toBeNull();
+})->with([
+    'empty' => [''],
+    'truncated' => ['<testsuites><testsuite>'],
+    'no cases' => ['<testsuites/>'],
+    'unexpected root' => ['<anything><testcase class="A" name="one"/></anything>'],
+    'doctype' => ['<!DOCTYPE testsuites><testsuites><testcase class="A" name="one"/></testsuites>'],
+    'missing class' => ['<testsuites><testcase name="one"/></testsuites>'],
+    'duplicate' => ['<testsuites><testcase class="A" name="one"/><testcase class="A" name="one"/></testsuites>'],
+    'conflicting outcomes' => ['<testsuites><testcase class="A" name="one"><failure/><skipped/></testcase></testsuites>'],
+]);
+
+it('does not accept a failed or entirely skipped baseline', function (): void {
+    expect(MutationReplayEvidence::classify(1, ['Example::one' => 'failure']))->toBe('unverified')
+        ->and(MutationReplayEvidence::classify(0, ['Example::one' => 'error']))->toBe('unverified')
+        ->and(MutationReplayEvidence::classify(0, ['Example::one' => 'skipped']))->toBe('unverified');
+});
+
+/** @return array<string, string> */
+function mutationInventoryEntry(string $id, string $result): array
+{
+    return [
+        'id' => $id,
+        'source' => '/repo/src/Example.php',
+        'mutant' => '/repo/vendor/generated/' . $id,
+        'source_hash' => str_repeat('a', 64),
+        'mutant_hash' => str_repeat('b', 64),
+        'result' => $result,
+    ];
+}
+
+it('retains every original result in a valid inventory', function (): void {
+    $entries = [
+        mutationInventoryEntry('a', 'tested'),
+        mutationInventoryEntry('b', 'untested'),
+        mutationInventoryEntry('c', 'uncovered'),
+        mutationInventoryEntry('d', 'timeout'),
+    ];
+    $manifest = ['total' => 4, 'mutations' => $entries];
+
+    expect(MutationInventory::parse(json_encode($manifest, JSON_THROW_ON_ERROR)))->toBe($manifest);
+});
+
+it('rejects duplicate mutation identifiers instead of counting them twice', function (): void {
+    $manifest = [
+        'total' => 2,
+        'mutations' => [
+            mutationInventoryEntry('duplicate', 'tested'),
+            mutationInventoryEntry('duplicate', 'untested'),
+        ],
+    ];
+
+    expect(fn (): array => MutationInventory::parse(json_encode($manifest, JSON_THROW_ON_ERROR)))
+        ->toThrow(RuntimeException::class, 'Duplicate mutation identifier');
+});
+
+it('rejects an incomplete inventory even when its reported score is high', function (): void {
+    $manifest = [
+        'total' => 2,
+        'pest_score' => 100.0,
+        'mutations' => [mutationInventoryEntry('only', 'tested')],
+    ];
+
+    expect(fn (): array => MutationInventory::parse(json_encode($manifest, JSON_THROW_ON_ERROR)))
+        ->toThrow(RuntimeException::class, 'Invalid or incomplete mutation inventory');
+});
+
+it('rejects an invalid mutation status or file hash', function (string $field, string $value): void {
+    $entry = mutationInventoryEntry('one', 'untested');
+    $entry[$field] = $value;
+
+    expect(fn (): array => MutationInventory::parse(json_encode([
+        'total' => 1,
+        'mutations' => [$entry],
+    ], JSON_THROW_ON_ERROR)))->toThrow(RuntimeException::class, 'Unexpected or incomplete mutation result');
+})->with([
+    ['result', 'none'],
+    ['source_hash', 'invalid'],
+    ['mutant_hash', str_repeat('z', 64)],
+    ['source', ''],
+    ['id', ''],
+]);

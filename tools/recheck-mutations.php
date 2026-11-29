@@ -2,6 +2,8 @@
 
 declare(strict_types=1);
 
+use Componenta\VarExport\Tests\Support\MutationInventory;
+use Componenta\VarExport\Tests\Support\MutationReplayEvidence;
 use Symfony\Component\Process\Exception\ProcessTimedOutException;
 use Symfony\Component\Process\Process;
 
@@ -11,10 +13,19 @@ require_once dirname(__DIR__) . '/vendor/autoload.php';
  * Execute the unfiltered suite in a fresh PHP process. A nonzero exit alone
  * is not sufficient evidence: require a reported failed or errored test.
  *
- * @return array{status: 'passed'|'detected'|'timeout'|'unverified', tests: int}
+ * @param array<string, 'passed'|'failure'|'error'|'skipped'>|null $baseline
+ * @return array{
+ *     status: 'passed'|'detected'|'timeout'|'unverified',
+ *     tests: int,
+ *     cases: array<string, 'passed'|'failure'|'error'|'skipped'>|null
+ * }
  */
-function runMutationSuite(string $junit, ?string $source = null, ?string $mutant = null): array
-{
+function runMutationSuite(
+    string $junit,
+    ?string $source = null,
+    ?string $mutant = null,
+    ?array $baseline = null,
+): array {
     if (is_file($junit)) {
         unlink($junit);
     }
@@ -44,28 +55,16 @@ function runMutationSuite(string $junit, ?string $source = null, ?string $mutant
     try {
         $status = $process->run();
     } catch (ProcessTimedOutException) {
-        return ['status' => 'timeout', 'tests' => 0];
+        return ['status' => 'timeout', 'tests' => 0, 'cases' => null];
     }
 
-    $document = new DOMDocument();
-    if (!is_file($junit) || !$document->load($junit, LIBXML_NONET | LIBXML_NOERROR | LIBXML_NOWARNING)) {
-        return ['status' => 'unverified', 'tests' => 0];
-    }
-
-    $xpath = new DOMXPath($document);
-    $tests = $xpath->query('//testcase');
-    $failures = $xpath->query('//testcase[failure or error]');
-    if ($tests === false || $failures === false || $tests->length === 0) {
-        return ['status' => 'unverified', 'tests' => 0];
-    }
-
-    if ($status !== 0 && $failures->length > 0) {
-        return ['status' => 'detected', 'tests' => $tests->length];
-    }
+    $xml = is_file($junit) ? file_get_contents($junit) : false;
+    $cases = $xml === false ? null : MutationReplayEvidence::read($xml);
 
     return [
-        'status' => $status === 0 && $failures->length === 0 ? 'passed' : 'unverified',
-        'tests' => $tests->length,
+        'status' => MutationReplayEvidence::classify($status, $cases, $baseline),
+        'tests' => $cases === null ? 0 : count($cases),
+        'cases' => $cases,
     ];
 }
 
@@ -76,13 +75,7 @@ function recheckMutations(string $manifestPath): int
         throw new RuntimeException('Cannot read the mutation inventory. Run Pest with COMPONENTA_MUTATION_MANIFEST first.');
     }
 
-    $manifest = json_decode($contents, true, flags: JSON_THROW_ON_ERROR);
-    if (!is_array($manifest) || !is_array($manifest['mutations'] ?? null)
-        || !is_int($manifest['total'] ?? null) || $manifest['total'] < 1
-        || count($manifest['mutations']) !== $manifest['total']
-    ) {
-        throw new RuntimeException('Invalid or incomplete mutation inventory.');
-    }
+    $manifest = MutationInventory::parse($contents);
 
     $root = dirname(__DIR__);
     $sourceRoot = $root . DIRECTORY_SEPARATOR . 'src' . DIRECTORY_SEPARATOR;
@@ -103,20 +96,11 @@ function recheckMutations(string $manifestPath): int
 
     try {
         $baseline = runMutationSuite($junit);
-        if ($baseline['status'] !== 'passed') {
+        if ($baseline['status'] !== 'passed' || $baseline['cases'] === null) {
             throw new RuntimeException('The unmutated full test suite must pass before rechecking mutations.');
         }
 
         foreach ($manifest['mutations'] as $entry) {
-            if (!is_array($entry) || !is_string($entry['id'] ?? null)
-                || !is_string($entry['source'] ?? null) || !is_string($entry['mutant'] ?? null)
-                || !is_string($entry['source_hash'] ?? null) || !is_string($entry['mutant_hash'] ?? null)
-                || !is_string($entry['result'] ?? null)
-                || !in_array($entry['result'], ['tested', 'untested', 'uncovered', 'timeout'], true)
-            ) {
-                throw new RuntimeException('Unexpected or incomplete mutation result.');
-            }
-
             $source = realpath($entry['source']);
             $mutant = realpath($entry['mutant']);
             if ($source === false || $mutant === false
@@ -139,10 +123,7 @@ function recheckMutations(string $manifestPath): int
                 continue;
             }
 
-            $result = runMutationSuite($junit, $source, $mutant);
-            if ($result['status'] === 'passed' && $result['tests'] !== $baseline['tests']) {
-                $result['status'] = 'unverified';
-            }
+            $result = runMutationSuite($junit, $source, $mutant, $baseline['cases']);
 
             ++$replayed;
             if ($result['status'] === 'detected') {
@@ -153,7 +134,8 @@ function recheckMutations(string $manifestPath): int
                 'id' => $entry['id'],
                 'source' => $source,
                 'pest_result' => $entry['result'],
-                ...$result,
+                'status' => $result['status'],
+                'tests' => $result['tests'],
             ];
             printf("%s %s %s (%d tests)\n", $entry['id'], basename($source), $result['status'], $result['tests']);
         }
