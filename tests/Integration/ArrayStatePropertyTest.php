@@ -11,6 +11,7 @@ use Random\Engine\Mt19937;
 use Random\Randomizer;
 
 use function Componenta\VarExport\Tests\Support\evaluateArrayExpression;
+use function Componenta\VarExport\Tests\Support\evaluateClosureExpression;
 
 /**
  * @param array<mixed> $value
@@ -30,16 +31,16 @@ function observeAppend(array $value): array
 it('preserves array contents pointer and append behavior or rejects a nonportable state', function (): void {
     $random = new Randomizer(new Mt19937(314159));
     $exporter = VarExport::withDefaults();
-    $keys = [PHP_INT_MIN, PHP_INT_MAX, -10, -5, -1, 0, 1, 2, 8, 9, 'x', 'y', '01', ''];
+    $keys = [PHP_INT_MIN, PHP_INT_MIN + 1, PHP_INT_MAX, PHP_INT_MAX - 1, -10, -5, -1, 0, 1, 2, 8, 9, 'x', 'y', '01', ''];
     $accepted = 0;
     $rejected = 0;
 
-    for ($case = 0; $case < 300; ++$case) {
+    for ($case = 0; $case < 500; ++$case) {
         $source = [];
-        $steps = $random->getInt(0, 15);
+        $steps = $random->getInt(0, 25);
         for ($step = 0; $step < $steps; ++$step) {
             $key = $keys[$random->getInt(0, count($keys) - 1)];
-            switch ($random->getInt(0, 4)) {
+            switch ($random->getInt(0, 8)) {
                 case 0:
                 case 1:
                     $source[$key] = $step;
@@ -56,6 +57,18 @@ it('preserves array contents pointer and append behavior or rejects a nonportabl
                     break;
                 case 4:
                     $random->getInt(0, 1) === 0 ? ksort($source) : krsort($source);
+                    break;
+                case 5:
+                    array_pop($source);
+                    break;
+                case 6:
+                    array_shift($source);
+                    break;
+                case 7:
+                    array_unshift($source, $step);
+                    break;
+                case 8:
+                    $source = array_reverse($source, true);
                     break;
             }
         }
@@ -98,3 +111,49 @@ it('preserves array contents pointer and append behavior or rejects a nonportabl
     expect($accepted)->toBeGreaterThan(0)
         ->and($rejected)->toBeGreaterThan(0);
 });
+
+it('checks native append behavior when popping the key immediately below an occupied maximum key', function (string $mode): void {
+    $source = [PHP_INT_MAX => 'max', PHP_INT_MAX - 1 => 'tail'];
+    expect(array_pop($source))->toBe('tail');
+    $literal = [PHP_INT_MAX => 'max'];
+    expect($source)->toBe($literal);
+
+    $append = observeAppend($source);
+    $literalAppend = observeAppend($literal);
+    $pointer = key($source);
+    $exporter = VarExport::withDefaults();
+    $value = match ($mode) {
+        'root' => $source,
+        'nested' => ['array' => $source],
+        'capture' => static function () use ($source): array {
+            return $source;
+        },
+        default => throw new \LogicException('Unknown test mode.'),
+    };
+
+    // Native PHP behavior is the oracle, including if a later PHP version
+    // changes how array_pop() updates the next free integer index.
+    if ($append !== $literalAppend) {
+        expect($append)->toBe([true, [PHP_INT_MAX => 'max', PHP_INT_MAX - 1 => 'appended']])
+            ->and($literalAppend)->toBe([false, $literal])
+            ->and(fn (): string => $exporter->export($value))->toThrow(ExportException::class, 'next append index');
+    } else {
+        $expression = $exporter->export($value);
+        $restored = match ($mode) {
+            'root' => evaluateArrayExpression($expression),
+            'nested' => evaluateArrayExpression($expression)['array'],
+            'capture' => evaluateClosureExpression($expression)(),
+        };
+
+        if (!is_array($restored)) {
+            throw new \LogicException('Expected the restored array.');
+        }
+
+        expect($restored)->toBe($source)
+            ->and(observeAppend($restored))->toBe($append);
+    }
+
+    expect($source)->toBe($literal)
+        ->and(key($source))->toBe($pointer)
+        ->and(observeAppend($source))->toBe($append);
+})->with(['root', 'nested', 'capture']);

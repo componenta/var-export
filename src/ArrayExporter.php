@@ -7,6 +7,7 @@ namespace Componenta\VarExport;
 use Componenta\VarExport\Exception\ExportException;
 use Componenta\VarExport\Internal\ContextualExporterInterface;
 use Componenta\VarExport\Internal\ExportContext;
+use Error;
 use ReflectionReference;
 
 final class ArrayExporter implements ContextualExporterInterface, VarExportAwareInterface
@@ -104,11 +105,13 @@ final class ArrayExporter implements ContextualExporterInterface, VarExportAware
     /** @param array<mixed> $array */
     private function nextAppendIndex(array $array): ?int
     {
-        if (array_key_exists(PHP_INT_MAX, $array)) {
+        // The next free index depends on the array's mutation history.
+        // Even an occupied PHP_INT_MAX key need not prevent an append.
+        try {
+            $array[] = null;
+        } catch (Error) { // @phpstan-ignore catch.neverThrown (PHP throws when the next free index is occupied.)
             return null;
         }
-
-        $array[] = null;
 
         return (int) array_key_last($array);
     }
