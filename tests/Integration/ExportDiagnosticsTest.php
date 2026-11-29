@@ -258,7 +258,10 @@ it('reports the missing source filename instead of an unknown source', function 
     $error = captureExportDiagnostic(static fn () => VarExport::withDefaults()->export($closure));
 
     expect($error->context)->toBe(['filename' => $path])
-        ->and($error->getMessage())->toContain($path);
+        ->and($error->getMessage())->toContain($path)
+        ->and($error->getFile())->toBe($path)
+        ->and($error->getLine())->toBe(1)
+        ->and($error->getPrevious())->toBeNull();
 });
 
 it('distinguishes captured closures open streams and closed resources in diagnostics', function (): void {

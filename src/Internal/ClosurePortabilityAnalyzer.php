@@ -221,6 +221,6 @@ final class ClosurePortabilityAnalyzer extends NodeVisitorAbstract
 
     private static function canonicalPath(string $path): string
     {
-        return realpath($path) ?: $path;
+        return WarningGuard::run(static fn (): string|false => realpath($path)) ?: $path;
     }
 }

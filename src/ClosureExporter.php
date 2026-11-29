@@ -7,6 +7,7 @@ namespace Componenta\VarExport;
 use Closure;
 use Componenta\VarExport\Exception\ExportException;
 use Componenta\VarExport\Internal\ClosurePortabilityAnalyzer;
+use Componenta\VarExport\Internal\WarningGuard;
 use PhpParser\Node;
 use PhpParser\Node\ClosureUse;
 use PhpParser\Node\Expr\ArrowFunction;
@@ -72,10 +73,16 @@ final class ClosureExporter implements VarExportInterface, VarExportAwareInterfa
         }
 
         $filename = $reflection->getFileName();
-        if ($filename === false || !is_file($filename) || !is_readable($filename)) {
+        if ($filename === false || !WarningGuard::run(static function () use ($filename): bool {
+            clearstatcache(true, $filename);
+
+            return is_file($filename) && is_readable($filename);
+        })) {
             throw new ExportException(
                 sprintf('Cannot read closure source file "%s".', $filename ?: 'unknown'),
                 ['filename' => $filename ?: null],
+                $filename ?: null,
+                $reflection->getStartLine() ?: null,
             );
         }
 
