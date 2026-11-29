@@ -93,7 +93,7 @@ it('does not intercept exceptions from custom exporters', function (): void {
 });
 
 it('rejects an export attempted during awareness binding with a library exception', function (): void {
-    $aware = new class implements \Componenta\VarExport\VarExportInterface, \Componenta\VarExport\VarExportAwareInterface {
+    $aware = new class () implements \Componenta\VarExport\VarExportInterface, \Componenta\VarExport\VarExportAwareInterface {
         public function withVarExport(VarExport $varExport): static
         {
             $varExport->export(42);
