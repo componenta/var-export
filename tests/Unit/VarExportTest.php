@@ -9,6 +9,7 @@ use Componenta\VarExport\Exception\ExportException;
 use Componenta\VarExport\Exception\UnsupportedValueException;
 use Componenta\VarExport\Tests\Double\AwareExporterSpy;
 use Componenta\VarExport\Tests\Double\AwarenessState;
+use Componenta\VarExport\Tests\Double\CallbackExporter;
 use Componenta\VarExport\Tests\Double\ExporterCallLog;
 use Componenta\VarExport\Tests\Double\FixedResultExporter;
 use Componenta\VarExport\Tests\Double\RecordingExporter;
@@ -129,3 +130,28 @@ it('rejects a direct composite export during awareness binding even for an empty
     expect(fn (): VarExport => new VarExport($aware))
         ->toThrow(ExportException::class, 'while exporters are being bound');
 });
+
+it('accepts a custom exception implementing the public marker without retrying the value', function (bool $nested): void {
+    $failure = new class ('recognized but not portable') extends DomainException implements ExceptionInterface {};
+    $value = new stdClass();
+    $calls = new ExporterCallLog();
+    $first = new CallbackExporter(static function (mixed $candidate) use ($value, $failure): ?string {
+        if ($candidate === $value) {
+            throw $failure;
+        }
+
+        return null;
+    });
+    $later = new RecordingExporter($calls, 'fallback', '42');
+    $exporter = new VarExport($first, new \Componenta\VarExport\ArrayExporter(), $later);
+    $caught = null;
+
+    try {
+        $exporter->export($nested ? ['child' => $value] : $value);
+    } catch (ExceptionInterface $error) {
+        $caught = $error;
+    }
+
+    expect($caught)->toBe($failure)
+        ->and($calls->all())->toBe([]);
+})->with([false, true]);

@@ -130,7 +130,7 @@ VarExport generates executable PHP, not sandboxed code. Export only trusted sour
 
 ## Errors
 
-All library exceptions implement `Componenta\VarExport\Exception\ExceptionInterface`.
+All library exceptions implement `Componenta\VarExport\Exception\ExceptionInterface`. The `VarExportInterface::export()` contract uses this interface: return `null` for unsupported values, and throw an exception implementing `ExceptionInterface` when a recognized value cannot be exported safely. Custom exporters may use their own exception classes implementing the interface.
 
 - `ExportException` means an exporter recognized the value but could not produce a safe expression.
 - `UnsupportedValueException` means every exporter returned `null`.

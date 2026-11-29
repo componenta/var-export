@@ -4,11 +4,14 @@ declare(strict_types=1);
 
 namespace Componenta\VarExport;
 
+use Componenta\VarExport\Exception\ExceptionInterface;
+
 interface VarExportInterface
 {
     /**
      * Return a standalone PHP expression, or null when the value is unsupported.
-     * A recognized but nonportable value should raise ExportException.
+     *
+     * @throws ExceptionInterface When a recognized value cannot be exported safely.
      */
     public function export(mixed $var): ?string;
 }
