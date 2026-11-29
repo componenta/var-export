@@ -299,3 +299,129 @@ it('preserves the first unverifiable metadata diagnostic across parameters and c
         ['reason' => 'attribute arguments for "' . ClosurePayloadAttribute::class . '" cannot be verified safely'],
     ],
 ]);
+
+it('reports duplicate import aliases at the conflicting declaration without poisoning the source cache', function (
+    string $originalImport,
+    string $otherImport,
+    string $conflictingImport,
+    string $body,
+    mixed $expected,
+): void {
+    $source = "<?php\ndeclare(strict_types=1);\n"
+        . $originalImport . "\n" . $otherImport . "\nreturn static fn () => " . $body . ';';
+    $path = createTemporaryPhpFile('componenta-duplicate-import-', $source);
+    $exporter = VarExport::withDefaults();
+
+    try {
+        $original = requireClosureFile($path);
+        $before = $exporter->export($original);
+        expect($original())->toBe($expected)
+            ->and(evaluateClosureExpression($before)())->toBe($expected);
+
+        overwriteFile($path, str_replace($otherImport, $conflictingImport, $source));
+        $error = sourceDiagnostic(static fn () => $exporter->export($original));
+        $cause = $error->getPrevious();
+
+        expect($error->getMessage())->toContain('Cannot resolve names')
+            ->and($error->context)->toBe(['filename' => $path])
+            ->and($error->getFile())->toBe($path)
+            ->and($error->getLine())->toBe(4)
+            ->and($cause)->toBeInstanceOf(ParserError::class);
+        if (!$cause instanceof ParserError) {
+            throw new LogicException('Expected a name-resolution error.');
+        }
+
+        expect($cause->getStartLine())->toBe(4)
+            ->and($cause->getMessage())->toContain('already in use');
+
+        overwriteFile($path, $source);
+        expect($exporter->export($original))->toBe($before)
+            ->and(evaluateClosureExpression($exporter->export($original))())->toBe($expected);
+    } finally {
+        unlink($path);
+    }
+})->with([
+    'class aliases are case insensitive' => [
+        'use DateTime as Imported;',
+        'use DateTimeImmutable as Other;',
+        'use DateTimeImmutable as imported;',
+        'Imported::class',
+        \DateTime::class,
+    ],
+    'function aliases are case insensitive' => [
+        'use function strlen as imported;',
+        'use function count as other;',
+        'use function count as IMPORTED;',
+        'imported("abc")',
+        3,
+    ],
+    'constant aliases conflict with identical case' => [
+        'use const PHP_INT_MAX as IMPORTED;',
+        'use const PHP_INT_MIN as OTHER;',
+        'use const PHP_INT_MIN as IMPORTED;',
+        'IMPORTED',
+        PHP_INT_MAX,
+    ],
+]);
+
+it('rejects an anonymous lexical owner substituted for a named class after closure creation', function (): void {
+    $owner = 'ComponentaNamedOwner' . bin2hex(random_bytes(8));
+    $body = 'public static function make(): \Closure { return static fn (): int => 42; }';
+    $source = "<?php\ndeclare(strict_types=1);\nclass " . $owner
+        . ' { ' . $body . ' } return ' . $owner . '::make();';
+    $path = createTemporaryPhpFile('componenta-anonymous-owner-', $source);
+    $exporter = VarExport::withDefaults();
+
+    try {
+        $original = requireClosureFile($path);
+        $before = $exporter->export($original);
+        expect(evaluateClosureExpression($before)())->toBe(42);
+
+        overwriteFile(
+            $path,
+            "<?php\ndeclare(strict_types=1);\n"
+            . '$owner = new class { ' . $body . ' }; return $owner::make();',
+        );
+        $error = sourceDiagnostic(static fn () => $exporter->export($original));
+        expect($error->context)->toBe(['filename' => $path, 'line' => 3])
+            ->and($error->getMessage())->toContain('no longer matches')
+            ->and($error->getPrevious())->toBeNull();
+
+        overwriteFile($path, $source);
+        expect($exporter->export($original))->toBe($before);
+    } finally {
+        unlink($path);
+    }
+});
+
+it('reports both original and target strict-types modes on an incompatible generated file', function (
+    bool $strict,
+): void {
+    $provider = createTemporaryPhpFile(
+        'componenta-strict-source-context-',
+        '<?php declare(strict_types=' . (int) $strict . '); return static fn (): int => 42;',
+    );
+    $artifact = null;
+
+    try {
+        $original = requireClosureFile($provider);
+        $expression = VarExport::withDefaults()->export($original);
+        $artifact = createTemporaryPhpFile(
+            'componenta-strict-target-context-',
+            '<?php declare(strict_types=' . (int) !$strict . '); return ' . $expression . ';',
+        );
+        $error = sourceDiagnostic(static fn () => requireClosureFile($artifact));
+        expect($error->context)->toBe([
+            'source_strict_types' => $strict,
+            'target_strict_types' => !$strict,
+        ])->and($error->getMessage())->toContain('strict_types');
+
+        overwriteFile($artifact, '<?php declare(strict_types=' . (int) $strict . '); return ' . $expression . ';');
+        expect(requireClosureFile($artifact)())->toBe($original());
+    } finally {
+        unlink($provider);
+        if ($artifact !== null) {
+            unlink($artifact);
+        }
+    }
+})->with([false, true]);

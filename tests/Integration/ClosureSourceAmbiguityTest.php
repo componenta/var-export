@@ -8,6 +8,7 @@ use Closure;
 use Componenta\VarExport\Exception\ExportException;
 use Componenta\VarExport\Tests\Fixture\ClosureMarker;
 use Componenta\VarExport\Tests\Fixture\ClosurePayloadAttribute;
+use Componenta\VarExport\Tests\Fixture\DefaultConstructionProbe;
 use Componenta\VarExport\VarExport;
 
 use function Componenta\VarExport\Tests\Support\createTemporaryPhpFile;
@@ -159,6 +160,37 @@ it('can disambiguate an uncertain arrow capture by a different parameter default
 
         expect(evaluateClosureExpression(VarExport::withDefaults()->export($closures[1]))())->toBe(2);
     } finally {
+        unlink($path);
+    }
+});
+
+it('disambiguates object-valued and literal parameter attributes without constructing the object', function (): void {
+    $attribute = '\\' . ClosurePayloadAttribute::class;
+    $probe = '\\' . DefaultConstructionProbe::class;
+    $path = createTemporaryPhpFile(
+        'componenta-distinct-parameter-attributes-',
+        '<?php declare(strict_types=1); return ['
+        . 'static fn (#[' . $attribute . '(new ' . $probe . '())] mixed $value): int => 11, '
+        . 'static fn (#[' . $attribute . '(2)] mixed $value): int => 22];',
+    );
+    DefaultConstructionProbe::$constructions = 0;
+
+    try {
+        $closures = require $path;
+        if (!is_array($closures) || !($closures[0] ?? null) instanceof Closure || !($closures[1] ?? null) instanceof Closure) {
+            throw new \LogicException('Expected two closures.');
+        }
+
+        $exporter = VarExport::withDefaults();
+        $restored = evaluateClosureExpression($exporter->export($closures[1]));
+        $attribute = new \ReflectionFunction($restored)->getParameters()[0]->getAttributes(ClosurePayloadAttribute::class)[0];
+
+        expect($restored(null))->toBe(22)
+            ->and($attribute->getArguments())->toBe([2])
+            ->and(fn (): string => $exporter->export($closures[0]))->toThrow(ExportException::class)
+            ->and(DefaultConstructionProbe::$constructions)->toBe(0);
+    } finally {
+        DefaultConstructionProbe::$constructions = 0;
         unlink($path);
     }
 });

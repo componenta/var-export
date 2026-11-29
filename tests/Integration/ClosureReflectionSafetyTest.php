@@ -73,6 +73,7 @@ it('does not invoke autoloaders while checking stale class constant expressions 
     $source = static fn (string $value): string => match ($location) {
         'default' => '<?php declare(strict_types=1); return static fn (mixed $value = [' . $value . ']): int => 42;',
         'attribute' => '<?php declare(strict_types=1); return #[' . $attribute . '([' . $value . '])] static fn (): int => 42;',
+        'parameter attribute' => '<?php declare(strict_types=1); return static fn (#[' . $attribute . '([' . $value . '])] mixed $value): int => 42;',
         default => throw new LogicException('Unknown metadata location.'),
     };
     $path = createTemporaryPhpFile('componenta-reflection-autoload-', $source('\\' . $class . '::VALUE'));
@@ -94,4 +95,38 @@ it('does not invoke autoloaders while checking stale class constant expressions 
         spl_autoload_unregister($loader);
         unlink($path);
     }
-})->with(['default', 'attribute']);
+})->with(['default', 'attribute', 'parameter attribute']);
+
+it('preserves the source location when an unsafe attribute cannot be verified without executing its argument', function (
+    bool $parameter,
+): void {
+    $attribute = '\\' . ClosurePayloadAttribute::class;
+    $argument = 'new \\' . DefaultConstructionProbe::class . '()';
+    $annotation = '#[' . $attribute . '(' . $argument . ')]';
+    $source = "<?php\ndeclare(strict_types=1);\nreturn " . ($parameter
+        ? 'static fn (' . $annotation . ' mixed $value): int => 42;'
+        : $annotation . ' static fn (): int => 42;');
+    $path = createTemporaryPhpFile('componenta-unsafe-attribute-diagnostic-', $source);
+    DefaultConstructionProbe::$constructions = 0;
+
+    try {
+        $original = requireClosureFile($path);
+
+        try {
+            VarExport::withDefaults()->export($original);
+            throw new LogicException('Expected rejection of an object-valued attribute.');
+        } catch (ExportException $error) {
+            expect($error->getFile())->toBe($path)
+                ->and($error->getLine())->toBe(3)
+                ->and($error->context)->toBe([
+                    'reason' => 'attribute arguments for "' . ClosurePayloadAttribute::class . '" cannot be verified without executing user code',
+                ])
+                ->and($error->getPrevious())->toBeNull();
+        }
+
+        expect(DefaultConstructionProbe::$constructions)->toBe(0);
+    } finally {
+        DefaultConstructionProbe::$constructions = 0;
+        unlink($path);
+    }
+})->with([false, true]);
