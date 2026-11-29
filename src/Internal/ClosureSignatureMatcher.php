@@ -44,6 +44,20 @@ final class ClosureSignatureMatcher
             return false;
         }
 
+        // Zend treats every parameter before the last required parameter as
+        // required, including parameters with a syntactic default. Reflection
+        // does not expose those discarded defaults.
+        $requiredCount = 0;
+        foreach ($node->params as $index => $parameter) {
+            if ($parameter->default === null && !$parameter->variadic) {
+                $requiredCount = $index + 1;
+            }
+        }
+
+        if ($requiredCount !== $reflection->getNumberOfRequiredParameters()) {
+            return false;
+        }
+
         foreach ($parameters as $index => $parameter) {
             $variable = $node->params[$index]->var;
             if (
@@ -53,7 +67,8 @@ final class ClosureSignatureMatcher
                 || $node->params[$index]->byRef !== $parameter->isPassedByReference()
                 || $node->params[$index]->variadic !== $parameter->isVariadic()
                 || !self::parameterTypeMatches($node->params[$index], $parameter, $reflection)
-                || ($node->params[$index]->default !== null) !== $parameter->isDefaultValueAvailable()
+                || ($index >= $requiredCount && $node->params[$index]->default !== null)
+                    !== $parameter->isDefaultValueAvailable()
             ) {
                 return false;
             }
@@ -105,12 +120,14 @@ final class ClosureSignatureMatcher
         ReflectionParameter $parameter,
         ReflectionFunction $reflection,
     ): bool {
-        if (($default !== null) !== $parameter->isDefaultValueAvailable()) {
-            return false;
+        // matchesShape() has already verified effective default availability.
+        // A default discarded by Zend cannot distinguish two runtime closures.
+        if (!$parameter->isDefaultValueAvailable()) {
+            return true;
         }
 
         if ($default === null) {
-            return true;
+            return false;
         }
 
         if ($parameter->isDefaultValueConstant()) {
