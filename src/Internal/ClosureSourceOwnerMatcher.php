@@ -52,7 +52,7 @@ final class ClosureSourceOwnerMatcher
                         return false;
                     }
 
-                    $method = '
+                    $method = '$' . $propertyName . '::' . $parent->name->toString();
                 }
                 $class = $parent->getAttribute('parent');
                 while ($class instanceof Node && !$class instanceof ClassLike) {
@@ -92,61 +92,6 @@ final class ClosureSourceOwnerMatcher
                 || $parent instanceof ClassMethod
                 || $parent instanceof PropertyHook
             ) {
-                return $depth;
-            }
-
-            $current = $parent;
-        }
-    }
-
-    /** @return array{int, string} */
-    private static function closureNameParts(string $name): array
-    {
-        $depth = 0;
-        while (str_starts_with($name, '{closure:')) {
-            ++$depth;
-            $name = substr($name, strlen('{closure:'));
-        }
-
-        return [$depth, $name];
-    }
-}
- . $propertyName . '::' . $parent->name->toString();
-                }
-                $class = $parent->getAttribute('parent');
-                while ($class instanceof Node && !$class instanceof ClassLike) {
-                    $class = $class->getAttribute('parent');
-                }
-
-                if (!$class instanceof ClassLike || $class->name === null) {
-                    return false;
-                }
-
-                $owner = $class->namespacedName?->toString() ?? $class->name->toString();
-
-                return str_starts_with($runtimeName, $owner . '::' . $method . '():');
-            }
-
-            $parent = $parent->getAttribute('parent');
-        }
-
-        $filename = $reflection->getFileName();
-
-        return $filename !== false && str_starts_with($runtimeName, $filename . ':');
-    }
-
-    private static function closureDepth(ClosureNode|ArrowFunction $node): int
-    {
-        $depth = 0;
-        $current = $node;
-
-        while (true) {
-            if ($current instanceof ClosureNode || $current instanceof ArrowFunction) {
-                ++$depth;
-            }
-
-            $parent = $current->getAttribute('parent');
-            if (!$parent instanceof Node || $parent instanceof Function_ || $parent instanceof ClassMethod) {
                 return $depth;
             }
 
