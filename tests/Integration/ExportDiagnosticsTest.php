@@ -7,15 +7,23 @@ namespace Componenta\VarExport\Tests\Integration;
 use Closure;
 use Componenta\VarExport\ArrayExporter;
 use Componenta\VarExport\ClosureExporter;
+use Componenta\VarExport\EnumExporter;
+use Componenta\VarExport\ScalarExporter;
 use Componenta\VarExport\Exception\ExportException;
 use Componenta\VarExport\Exception\UnsupportedValueException;
+use Componenta\VarExport\Tests\Double\CallbackExporter;
+use Componenta\VarExport\Tests\Fixture\BoundClosureFactory;
 use Componenta\VarExport\Tests\Fixture\LateStaticScopeBase;
 use Componenta\VarExport\Tests\Fixture\LateStaticScopeChild;
 use Componenta\VarExport\VarExport;
 use LogicException;
+use PhpParser\Error as ParserError;
 use ReflectionFunction;
 use stdClass;
 
+use function Componenta\VarExport\Tests\Fixture\closedResourceCaptureClosure;
+use function Componenta\VarExport\Tests\Fixture\nestedClosureCapture;
+use function Componenta\VarExport\Tests\Fixture\resourceCaptureClosure;
 use function Componenta\VarExport\Tests\Support\createTemporaryPhpFile;
 use function Componenta\VarExport\Tests\Support\requireClosureFile;
 
@@ -216,9 +224,103 @@ PHP,
         $error = captureExportDiagnostic(static fn () => VarExport::withDefaults()->export($closure));
 
         expect($error->context)->toBe(['variables' => ['first', 'second']])
+            ->and($error->getMessage())->toContain('$first, $second')
             ->and($error->getFile())->toBe($path)
             ->and($error->getLine())->toBe(3);
     } finally {
         unlink($path);
     }
 });
+
+it('identifies the named callable instead of reporting a generic source failure', function (): void {
+    $closure = strlen(...);
+    $error = captureExportDiagnostic(static fn () => VarExport::withDefaults()->export($closure));
+
+    expect($error->context)->toBe(['callable' => 'strlen'])
+        ->and($error->getMessage())->toContain('strlen');
+});
+
+it('identifies a closure bound to an object by its reflected name and source location', function (): void {
+    $closure = (new BoundClosureFactory())->make();
+    $reflection = new ReflectionFunction($closure);
+    $error = captureExportDiagnostic(static fn () => VarExport::withDefaults()->export($closure));
+
+    expect($error->context)->toBe(['closure' => $reflection->getName()])
+        ->and($error->getFile())->toBe($reflection->getFileName())
+        ->and($error->getLine())->toBe($reflection->getStartLine());
+});
+
+it('reports the missing source filename instead of an unknown source', function (): void {
+    $path = createTemporaryPhpFile('componenta-missing-provider-diagnostic-', '<?php return static fn (): int => 42;');
+    $closure = requireClosureFile($path);
+    unlink($path);
+
+    $error = captureExportDiagnostic(static fn () => VarExport::withDefaults()->export($closure));
+
+    expect($error->context)->toBe(['filename' => $path])
+        ->and($error->getMessage())->toContain($path);
+});
+
+it('distinguishes captured closures open streams and closed resources in diagnostics', function (): void {
+    $exporter = VarExport::withDefaults();
+    [$open, $stream] = resourceCaptureClosure();
+
+    try {
+        $cases = [
+            [nestedClosureCapture(), 'nested', 'nested Closure'],
+            [$open, 'resource', 'resource (stream)'],
+            [closedResourceCaptureClosure(), 'resource', 'resource (closed)'],
+        ];
+        foreach ($cases as [$closure, $name, $type]) {
+            $reflection = new ReflectionFunction($closure);
+            $error = captureExportDiagnostic(static fn () => $exporter->export($closure));
+
+            expect($error->context)->toBe(['variable' => $name, 'type' => $type, 'path' => []])
+                ->and($error->getFile())->toBe($reflection->getFileName())
+                ->and($error->getLine())->toBe($reflection->getStartLine());
+        }
+
+        // Rejecting an open resource must not consume or close it.
+        expect(is_resource($stream))->toBeTrue()
+            ->and(ftell($stream))->toBe(0)
+            ->and($exporter->export(42))->toBe('42');
+    } finally {
+        fclose($stream);
+    }
+});
+
+it('reports invalid capture expressions with a source location and only a real parser cause', function (
+    string $expression,
+    bool $hasParserCause,
+): void {
+    $path = createTemporaryPhpFile(
+        'componenta-invalid-capture-diagnostic-',
+        "<?php\ndeclare(strict_types=1);\n\$captured = 'value';\nreturn static fn (): string => \$captured;",
+    );
+    $custom = new CallbackExporter(
+        static fn (mixed $value): ?string => $value === 'value' ? $expression : null,
+    );
+    $exporter = new VarExport($custom, new ScalarExporter(), new ArrayExporter(), new EnumExporter(), new ClosureExporter());
+
+    try {
+        $closure = requireClosureFile($path);
+        $error = captureExportDiagnostic(static fn () => $exporter->export($closure));
+
+        expect($error->context)->toBe(['variable' => 'captured'])
+            ->and($error->getFile())->toBe($path)
+            ->and($error->getLine())->toBe(4)
+            ->and($error->getMessage())->toContain('$captured');
+
+        if ($hasParserCause) {
+            expect($error->getPrevious())->toBeInstanceOf(ParserError::class);
+        } else {
+            expect($error->getPrevious())->toBeNull();
+        }
+    } finally {
+        unlink($path);
+    }
+})->with([
+    'invalid PHP syntax' => ['not valid ???', true],
+    'empty expression' => ['', false],
+    'additional statement' => ['"value"; 42', false],
+]);

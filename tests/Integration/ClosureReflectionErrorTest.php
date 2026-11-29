@@ -30,7 +30,9 @@ it('reports an inaccessible runtime parameter default through the export excepti
         } catch (ExportException $error) {
             expect($error->getMessage())->toContain('runtime default')
                 ->and($error->getPrevious())->toBeInstanceOf(Error::class)
-                ->and($error->getFile())->toBe($path);
+                ->and($error->getFile())->toBe($path)
+                ->and($error->getLine())->toBe(1)
+                ->and($error->context)->toBe(['parameter' => 'value']);
         }
     } finally {
         unlink($path);
@@ -57,7 +59,9 @@ it('reports inaccessible runtime attribute arguments through the export exceptio
         } catch (ExportException $error) {
             expect($error->getMessage())->toContain('runtime arguments')
                 ->and($error->getPrevious())->toBeInstanceOf(Error::class)
-                ->and($error->getFile())->toBe($path);
+                ->and($error->getFile())->toBe($path)
+                ->and($error->getLine())->toBe(1)
+                ->and($error->context)->toBe(['attribute' => $attribute]);
         }
     } finally {
         unlink($path);
