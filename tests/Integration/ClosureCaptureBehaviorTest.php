@@ -206,6 +206,9 @@ it('preserves Zend capture metadata across nested arrow parameter shadowing', fu
             if (!$actual instanceof Closure || !$native instanceof Closure) {
                 throw new LogicException('Expected the next nested closure.');
             }
+            if (!is_array($arguments)) {
+                throw new LogicException('Expected an argument list for the nested invocation.');
+            }
 
             expect((new ReflectionFunction($actual))->getClosureUsedVariables())
                 ->toBe((new ReflectionFunction($native))->getClosureUsedVariables());
