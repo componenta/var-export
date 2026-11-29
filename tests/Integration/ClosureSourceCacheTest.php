@@ -98,3 +98,47 @@ it('reports name resolution failures after a provider changes without reusing a 
         unlink($path);
     }
 });
+
+it('invalidates a cached source even when the file size and modification time are unchanged', function (): void {
+    $source = '<?php declare(strict_types=1); return static fn (int $value = 1): int => $value;';
+    $replacement = '<?php declare(strict_types=1); return static fn (int $value = 2): int => $value;';
+    $path = createTemporaryPhpFile('componenta-same-stat-cache-', $source);
+    $exporter = VarExport::withDefaults();
+
+    try {
+        $timestamp = 1700000000;
+        expect(touch($path, $timestamp))->toBeTrue();
+        clearstatcache(true, $path);
+        $originalStat = stat($path);
+        if ($originalStat === false) {
+            throw new \LogicException('Unable to stat the original source.');
+        }
+
+        $original = requireClosureFile($path);
+        $expression = $exporter->export($original);
+        expect(evaluateClosureExpression($expression)())->toBe(1);
+
+        overwriteFile($path, $replacement);
+        expect(touch($path, $timestamp))->toBeTrue();
+        clearstatcache(true, $path);
+        $replacementStat = stat($path);
+        if ($replacementStat === false) {
+            throw new \LogicException('Unable to stat the replacement source.');
+        }
+
+        expect($replacementStat['size'])->toBe($originalStat['size'])
+            ->and($replacementStat['mtime'])->toBe($originalStat['mtime'])
+            ->and(fn (): string => $exporter->export($original))
+            ->toThrow(ExportException::class, 'no longer matches');
+
+        $current = requireClosureFile($path);
+        expect(evaluateClosureExpression($exporter->export($current))())->toBe(2);
+
+        overwriteFile($path, $source);
+        expect(touch($path, $timestamp))->toBeTrue();
+        clearstatcache(true, $path);
+        expect($exporter->export($original))->toBe($expression);
+    } finally {
+        unlink($path);
+    }
+});
