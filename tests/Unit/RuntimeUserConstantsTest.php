@@ -46,6 +46,9 @@ it('accounts for the possible global fallback when reflection omits lookup flags
     ['Outer\Inner\VALUE', true],
     ['Other\VALUE', false],
     ['Other\global_value', false],
+    ['XGLOBAL_VALUE', false],
+    ['namespace\GLOBAL_VALUE', true],
+    ['namespace\UNKNOWN_VALUE', false],
     ['Unknown', false],
     ['\Unknown', false],
 ]);
@@ -82,6 +85,7 @@ it('reads the names of newly declared user constants without converting their va
         '[true, false, null, ' . $global . '[0] . ""]',
         '\\' . $global . '[0] . ""',
         'UnrelatedNamespace\\' . $global . '[0] . ""',
+        'namespace\\' . $global . '[0] . ""',
         $namespace . '\ObjectValue . ""',
         '\\' . strtoupper($namespace) . '\ObjectValue . ""',
     ] as $expression) {

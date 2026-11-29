@@ -102,6 +102,10 @@ it('checks required reads in optional assignment and quiet-access expressions', 
     'nested offset destructuring' => ['[$missing[$key]] = [$value]', [42]],
     'nested list destructuring' => ['list($missing[$key]) = [$value]', [42]],
     'nested quiet offset' => ['isset($missing[$key]["inner"])', false],
+    'quiet property after array access' => ['isset($array[$key]->field)', false],
+    'quiet nullsafe property after array access' => ['empty($array[$key]?->field)', true],
+    'nested offset assignment' => ['($missing[$key]["inner"] = $value)', 42],
+    'nested offset assignment by destructuring' => ['[$missing[$key]["inner"]] = [$value]', [42]],
 ]);
 
 it('rejects stale arrow source that introduces an unverifiable required read', function (string $expression): void {
@@ -147,6 +151,10 @@ it('rejects stale arrow source that introduces an unverifiable required read', f
     'coalesce assignment rhs' => ['($target ??= $missing)'],
     'coalesce assignment dynamic index' => ['($target[$missing] ??= 42)'],
     'nested quiet index' => ['isset($target[$missing]["inner"])'],
+    'quiet property with required base index' => ['isset($target[$missing]->field)'],
+    'quiet nullsafe property with required base index' => ['empty($target[$missing]?->field)'],
+    'nested assignment with required base index' => ['($target[$missing]["inner"] = 1)'],
+    'nested destructuring with required base index' => ['[$target[$missing]["inner"]] = [1]'],
     'quiet non-variable base' => ['isset(($missing + 1)["key"])'],
     'property assignment base' => ['($missing->field = 42)'],
     'nested destructuring index' => ['[$target[$missing]] = [1]'],
