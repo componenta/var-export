@@ -425,3 +425,64 @@ it('distinguishes a direct constant default from a literal or object constructio
     'literal array' => ['[42]'],
     'object construction' => ['new \stdClass()'],
 ]);
+
+it('disambiguates same-line parameter signatures with lexical and explicit class types', function (
+    string $lexicalType,
+    bool $parentType,
+): void {
+    $suffix = bin2hex(random_bytes(8));
+    $base = 'ComponentaLexicalBase' . $suffix;
+    $child = 'ComponentaLexicalChild' . $suffix;
+    $explicit = $parentType ? $base : $child;
+    $path = createTemporaryPhpFile(
+        'componenta-lexical-parameter-pair-',
+        '<?php declare(strict_types=1); class ' . $base . ' {} class ' . $child . ' extends ' . $base
+        . ' { public static function make(): array { return [static fn (' . $lexicalType . ' $value): array => [11, $value],'
+        . ' static fn (\\' . $explicit . ' $value): array => [22, $value]]; } } return ' . $child . '::make();',
+    );
+
+    try {
+        [$first, $second] = requireSignatureClosurePair($path);
+        $value = new $child();
+        $exporter = VarExport::withDefaults();
+        $firstRestored = evaluateClosureExpression($exporter->export($first));
+        $secondRestored = evaluateClosureExpression($exporter->export($second));
+
+        expect($first($value))->toBe([11, $value])
+            ->and($second($value))->toBe([22, $value])
+            ->and($firstRestored($value))->toBe([11, $value])
+            ->and($secondRestored($value))->toBe([22, $value])
+            ->and((string) (new ReflectionFunction($firstRestored))->getParameters()[0]->getType())->toBe($lexicalType)
+            ->and((string) (new ReflectionFunction($secondRestored))->getParameters()[0]->getType())->toBe($explicit);
+    } finally {
+        unlink($path);
+    }
+})->with([
+    'self' => ['SeLF', false],
+    'parent' => ['PaRENT', true],
+]);
+
+it('disambiguates same-line return signatures with lexical and explicit class types', function (): void {
+    $class = 'ComponentaLexicalReturn' . bin2hex(random_bytes(8));
+    $path = createTemporaryPhpFile(
+        'componenta-lexical-return-pair-',
+        '<?php declare(strict_types=1); class ' . $class
+        . ' { public function __construct(public int $marker) {} public static function make(): array {'
+        . ' return [static fn (): SeLF => new \\' . $class . '(11),'
+        . ' static fn (): \\' . $class . ' => new \\' . $class . '(22)]; } } return ' . $class . '::make();',
+    );
+
+    try {
+        [$first, $second] = requireSignatureClosurePair($path);
+        $exporter = VarExport::withDefaults();
+        $firstRestored = evaluateClosureExpression($exporter->export($first));
+        $secondRestored = evaluateClosureExpression($exporter->export($second));
+
+        expect($firstRestored())->toEqual($first())
+            ->and($secondRestored())->toEqual($second())
+            ->and((string) (new ReflectionFunction($firstRestored))->getReturnType())->toBe('SeLF')
+            ->and((string) (new ReflectionFunction($secondRestored))->getReturnType())->toBe($class);
+    } finally {
+        unlink($path);
+    }
+});

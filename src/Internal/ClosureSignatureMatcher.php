@@ -38,8 +38,8 @@ final class ClosureSignatureMatcher
             (bool) $node->static !== $reflection->isStatic()
             || (bool) $node->byRef !== $reflection->returnsReference()
             || count($node->params) !== $reflection->getNumberOfParameters()
-            || self::nodeType($node->returnType, $reflection)
-                !== self::reflectionType($reflection->getReturnType(), $reflection)
+            || self::nodeType($node->returnType)
+                !== self::reflectionType($reflection->getReturnType())
         ) {
             return false;
         }
@@ -66,7 +66,7 @@ final class ClosureSignatureMatcher
                 || $variable->name !== $parameter->getName()
                 || $node->params[$index]->byRef !== $parameter->isPassedByReference()
                 || $node->params[$index]->variadic !== $parameter->isVariadic()
-                || !self::parameterTypeMatches($node->params[$index], $parameter, $reflection)
+                || !self::parameterTypeMatches($node->params[$index], $parameter)
                 || ($index >= $requiredCount && $node->params[$index]->default !== null)
                     !== $parameter->isDefaultValueAvailable()
             ) {
@@ -80,10 +80,9 @@ final class ClosureSignatureMatcher
     private static function parameterTypeMatches(
         Node\Param $node,
         ReflectionParameter $parameter,
-        ReflectionFunction $reflection,
     ): bool {
-        $sourceType = self::nodeType($node->type, $reflection);
-        $runtimeType = self::reflectionType($parameter->getType(), $reflection);
+        $sourceType = self::nodeType($node->type);
+        $runtimeType = self::reflectionType($parameter->getType());
 
         if ($sourceType === $runtimeType) {
             return true;
@@ -109,7 +108,7 @@ final class ClosureSignatureMatcher
         }
 
         $nullable = $node->type instanceof UnionType
-            ? self::nodeType(new UnionType([...$node->type->types, new Identifier('null')]), $reflection)
+            ? self::nodeType(new UnionType([...$node->type->types, new Identifier('null')]))
             : self::typeSet('union', ['null', $sourceType]);
 
         return $nullable === $runtimeType;
@@ -204,10 +203,8 @@ final class ClosureSignatureMatcher
         );
     }
 
-    private static function nodeType(
-        null|Identifier|Name|ComplexType $type,
-        ReflectionFunction $reflection,
-    ): ?string {
+    private static function nodeType(null|Identifier|Name|ComplexType $type): ?string
+    {
         if ($type === null) {
             return null;
         }
@@ -215,14 +212,14 @@ final class ClosureSignatureMatcher
         if ($type instanceof NullableType) {
             return self::typeSet('union', [
                 'null',
-                self::nodeType($type->type, $reflection) ?? '',
+                self::nodeType($type->type) ?? '',
             ]);
         }
 
         if ($type instanceof UnionType || $type instanceof IntersectionType) {
             $members = [];
             foreach ($type->types as $member) {
-                $name = self::nodeType($member, $reflection) ?? '';
+                $name = self::nodeType($member) ?? '';
                 if ($type instanceof UnionType && $name === 'iterable') {
                     $members[] = 'Traversable';
                     $members[] = 'array';
@@ -244,21 +241,15 @@ final class ClosureSignatureMatcher
             throw new \LogicException(sprintf('Unsupported parser type node %s.', $type::class));
         }
 
+        // Reflection retains the spelling of lexical self/parent types,
+        // which is distinct from explicitly naming the current class.
+        // Unlike those types, the late-static return type is canonicalized.
         $name = $type->toString();
-        if (strtolower($name) === 'self') {
-            return $reflection->getClosureScopeClass()?->getName() ?? 'self';
-        }
 
-        if (strtolower($name) === 'parent') {
-            $parent = $reflection->getClosureScopeClass()?->getParentClass();
-
-            return $parent === null || $parent === false ? 'parent' : $parent->getName();
-        }
-
-        return ltrim($name, '\\');
+        return strtolower($name) === 'static' ? 'static' : ltrim($name, '\\');
     }
 
-    private static function reflectionType(?ReflectionType $type, ReflectionFunction $reflection): ?string
+    private static function reflectionType(?ReflectionType $type): ?string
     {
         if ($type === null) {
             return null;
@@ -268,7 +259,7 @@ final class ClosureSignatureMatcher
             return self::typeSet(
                 $type instanceof ReflectionUnionType ? 'union' : 'intersection',
                 array_values(array_map(
-                    fn (ReflectionType $member): string => self::reflectionType($member, $reflection) ?? '',
+                    static fn (ReflectionType $member): string => self::reflectionType($member) ?? '',
                     $type->getTypes(),
                 )),
             );
@@ -281,12 +272,6 @@ final class ClosureSignatureMatcher
         $name = $type->isBuiltin()
             ? strtolower($type->getName())
             : ltrim($type->getName(), '\\');
-        if (strtolower($name) === 'self') {
-            $name = $reflection->getClosureScopeClass()?->getName() ?? 'self';
-        } elseif (strtolower($name) === 'parent') {
-            $parent = $reflection->getClosureScopeClass()?->getParentClass();
-            $name = $parent === null || $parent === false ? 'parent' : $parent->getName();
-        }
 
         if ($type->allowsNull() && !in_array($name, ['mixed', 'null'], true)) {
             return self::typeSet('union', ['null', $name]);
