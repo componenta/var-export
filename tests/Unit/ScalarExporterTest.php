@@ -145,42 +145,9 @@ it('emits canonical escapes for every control character in valid UTF-8 strings',
             ->and(evaluateExpression($expression))->toBe($value);
     }
 
-    expect($exporter->export(chr(34)))->toBe('"' . '\\"' . '"')
-        ->and($exporter->export(chr(36)))->toBe('"' . '\\
-        ->and($exporter->export('å漢🙂'))->toBe('"å漢🙂"');
-});
-
-it('emits a printable escaped expression for each invalid UTF-8 byte', function (): void {
-    $exporter = new ScalarExporter();
-
-    // Ascending and descending iteration exercise both initialization and
-    // reuse of the byte escape table without relying on test execution order.
-    foreach ([range(128, 255), range(255, 128)] as $bytes) {
-        foreach ($bytes as $byte) {
-            $value = chr($byte);
-            $expression = requireExpression($exporter->export($value));
-
-            expect($expression)->toBe('"' . sprintf('\x%02X', $byte) . '"')
-                ->and(evaluateExpression($expression))->toBe($value);
-        }
-    }
-
-    // A prior invalid UTF-8 input must not change the text encoding path.
-    expect($exporter->export('å漢🙂'))->toBe('"å漢🙂"');
-});
-
-it('preserves floating point special values when executing their exported expressions', function (): void {
-    $exporter = new ScalarExporter();
-
-    foreach ([INF, -INF, 0.0, -0.0] as $value) {
-        $expression = requireExpression($exporter->export($value));
-        expect(pack('d', evaluateFloatExpression($expression)))->toBe(pack('d', $value));
-    }
-
-    expect(is_nan(evaluateFloatExpression(requireExpression($exporter->export(NAN)))))->toBeTrue();
-});
- . '"')
-        ->and($exporter->export(chr(92)))->toBe('"' . '\\\\' . '"')
+    expect($exporter->export(chr(34)))->toBe('"' . chr(92) . '"' . '"')
+        ->and($exporter->export(chr(36)))->toBe('"' . chr(92) . '$' . '"')
+        ->and($exporter->export(chr(92)))->toBe('"' . str_repeat(chr(92), 2) . '"')
         ->and($exporter->export('å漢🙂'))->toBe('"å漢🙂"');
 });
 
