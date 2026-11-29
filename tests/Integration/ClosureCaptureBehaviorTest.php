@@ -389,7 +389,7 @@ it('rejects a reordered literal array capture in stale source and accepts the or
     }
 });
 
-it('ignores arrow parameters and keeps conservative matching for nonliteral array expressions', function (
+it('ignores arrow parameters and handles optional captures within array expressions', function (
     string $body,
     array $captures,
 ): void {
@@ -412,3 +412,96 @@ it('ignores arrow parameters and keeps conservative matching for nonliteral arra
     'literal array with parameter' => ['[$parameter, $a, $b, $parameter]', ['a' => 11, 'b' => 22]],
     'nested expression with optional capture' => ['[$b + $a, $missing ?? $parameter]', ['b' => 22, 'a' => 11]],
 ]);
+
+
+it('distinguishes same-line arrows using the native implicit capture order of binary operators', function (string $operator): void {
+    $path = createTemporaryPhpFile(
+        'componenta-operator-capture-order-',
+        '<?php declare(strict_types=1); $a = 6; $b = 3; return [static fn () => ($a '
+        . $operator . ' $b), static fn () => ($b ' . $operator . ' $a)];',
+    );
+
+    try {
+        $closures = require $path;
+        if (!is_array($closures) || !($closures[0] ?? null) instanceof Closure || !($closures[1] ?? null) instanceof Closure) {
+            throw new LogicException('Expected two closures.');
+        }
+
+        $exporter = VarExport::withDefaults();
+        foreach ([['a' => 6, 'b' => 3], ['b' => 3, 'a' => 6]] as $index => $expected) {
+            $original = $closures[$index] ?? null;
+            if (!$original instanceof Closure) {
+                throw new LogicException('Expected a closure at the tested index.');
+            }
+
+            expect((new ReflectionFunction($original))->getClosureUsedVariables())->toBe($expected);
+            $restored = evaluateClosureExpression($exporter->export($original));
+
+            expect((new ReflectionFunction($restored))->getClosureUsedVariables())->toBe($expected)
+                ->and($restored())->toBe($original());
+        }
+    } finally {
+        unlink($path);
+    }
+})->with([
+    '+', '-', '*', '/', '%', '**', '.', '<<', '>>', '&', '|', '^',
+    '&&', '||', 'and', 'or', 'xor', '==', '!=', '<>', '===', '!==',
+    '<', '<=', '>', '>=', '<=>', '??',
+]);
+
+it('preserves native capture order in nested expressions and rejects a changed order', function (
+    string $setup,
+    string $before,
+    string $after,
+    array $captures,
+): void {
+    $prefix = '<?php declare(strict_types=1); ' . $setup . ' return static fn () => ';
+    $path = createTemporaryPhpFile('componenta-expression-capture-order-', $prefix . $before . ';');
+    $exporter = VarExport::withDefaults();
+
+    try {
+        $original = requireClosureFile($path);
+        $expression = $exporter->export($original);
+        $restored = evaluateClosureExpression($expression);
+        expect((new ReflectionFunction($original))->getClosureUsedVariables())->toBe($captures)
+            ->and((new ReflectionFunction($restored))->getClosureUsedVariables())->toBe($captures)
+            ->and($restored())->toBe($original());
+
+        overwriteFile($path, $prefix . $after . ';');
+        $changed = requireClosureFile($path);
+        expect((new ReflectionFunction($changed))->getClosureUsedVariables())->not->toBe($captures)
+            ->and(fn (): string => $exporter->export($original))->toThrow(ExportException::class, 'no longer matches');
+
+        overwriteFile($path, $prefix . $before . ';');
+        expect($exporter->export($original))->toBe($expression);
+    } finally {
+        unlink($path);
+    }
+})->with([
+    'full ternary' => ['$a = true; $b = 7; $c = 9;', '$a ? $b : $c', '$a ? $c : $b', ['a' => true, 'b' => 7, 'c' => 9]],
+    'short ternary' => ['$a = 7; $b = 9;', '$a ?: $b', '$b ?: $a', ['a' => 7, 'b' => 9]],
+    'unary and cast' => ['$a = 7; $b = 9;', '-$a + (int) $b', '-$b + (int) $a', ['a' => 7, 'b' => 9]],
+    'unary plus and bitwise not' => ['$a = 7; $b = 9;', '+$a + ~$b', '+$b + ~$a', ['a' => 7, 'b' => 9]],
+    'boolean not' => ['$a = true; $b = false;', '!$a || $b', '!$b || $a', ['a' => true, 'b' => false]],
+    'optional capture' => ['$a = 7; $b = 9;', '[$missing ?? $a, $b]', '[$missing ?? $b, $a]', ['a' => 7, 'b' => 9]],
+    'array key visited after value' => ['$key = "k"; $a = 7; $b = 9;', '[$key => $a + $b]', '[$key => $b + $a]', ['a' => 7, 'b' => 9, 'key' => 'k']],
+    'array access' => ['$a = [7, 9]; $b = [11, 13]; $key = 1;', '$a[$key] + $b[$key]', '$b[$key] + $a[$key]', ['a' => [7, 9], 'key' => 1, 'b' => [11, 13]]],
+    'array unpack' => ['$a = [7]; $b = [9];', '[...$a, ...$b]', '[...$b, ...$a]', ['a' => [7], 'b' => [9]]],
+]);
+
+it('still uses conservative capture matching when expression traversal order is not verified', function (): void {
+    $path = createTemporaryPhpFile(
+        'componenta-arrow-unverified-order-',
+        '<?php declare(strict_types=1); $a = 7; $b = 9; return static fn (): array => [\max($b, $a), $a];',
+    );
+
+    try {
+        $original = requireClosureFile($path);
+        $restored = evaluateClosureExpression(VarExport::withDefaults()->export($original));
+        expect($restored())->toBe([9, 7])
+            ->and((new ReflectionFunction($restored))->getClosureUsedVariables())
+            ->toBe((new ReflectionFunction($original))->getClosureUsedVariables());
+    } finally {
+        unlink($path);
+    }
+});

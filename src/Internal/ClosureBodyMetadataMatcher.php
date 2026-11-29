@@ -64,12 +64,11 @@ final class ClosureBodyMetadataMatcher
                 );
             }
 
-            // For literal arrays the implicit capture order is also reflected.
-            // Do not infer an order for arbitrary expression kinds whose
-            // PHP-Parser and Zend AST layouts may differ.
-            if (count($runtimeNames) > 1 && $node->expr instanceof Array_) {
+            // Reflection preserves implicit capture order. Compare it only
+            // when every expression kind has a known Zend traversal order.
+            if (count($runtimeNames) > 1) {
                 $ordered = [];
-                if (self::collectLiteralCaptureOrder($node->expr, $ordered)) {
+                if (self::collectKnownCaptureOrder($node->expr, $ordered)) {
                     return array_values(array_intersect(array_keys($ordered), $runtimeNames)) === $runtimeNames;
                 }
             }
@@ -103,12 +102,37 @@ final class ClosureBodyMetadataMatcher
     /**
      * @param array<string, true> $names
      */
-    private static function collectLiteralCaptureOrder(Node\Expr $node, array &$names): bool
+    private static function collectKnownCaptureOrder(Node\Expr $node, array &$names): bool
     {
         if ($node instanceof Variable && is_string($node->name)) {
             $names[$node->name] = true;
 
             return true;
+        }
+
+        if ($node instanceof Node\Expr\BinaryOp) {
+            return self::collectKnownCaptureOrder($node->left, $names)
+                && self::collectKnownCaptureOrder($node->right, $names);
+        }
+
+        if ($node instanceof Node\Expr\Ternary) {
+            return self::collectKnownCaptureOrder($node->cond, $names)
+                && ($node->if === null || self::collectKnownCaptureOrder($node->if, $names))
+                && self::collectKnownCaptureOrder($node->else, $names);
+        }
+
+        if ($node instanceof Node\Expr\UnaryMinus
+            || $node instanceof Node\Expr\UnaryPlus
+            || $node instanceof Node\Expr\BooleanNot
+            || $node instanceof Node\Expr\BitwiseNot
+            || $node instanceof Node\Expr\Cast
+        ) {
+            return self::collectKnownCaptureOrder($node->expr, $names);
+        }
+
+        if ($node instanceof ArrayDimFetch) {
+            return self::collectKnownCaptureOrder($node->var, $names)
+                && ($node->dim === null || self::collectKnownCaptureOrder($node->dim, $names));
         }
 
         if (!$node instanceof Array_) {
@@ -122,8 +146,8 @@ final class ClosureBodyMetadataMatcher
             // Zend's ZEND_AST_ARRAY_ELEM stores the value before the key.
             // The PHP-Parser node visits them in the opposite order.
             if ($item === null
-                || !self::collectLiteralCaptureOrder($item->value, $names)
-                || ($item->key !== null && !self::collectLiteralCaptureOrder($item->key, $names))
+                || !self::collectKnownCaptureOrder($item->value, $names)
+                || ($item->key !== null && !self::collectKnownCaptureOrder($item->key, $names))
             ) {
                 return false;
             }
