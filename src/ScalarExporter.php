@@ -76,49 +76,7 @@ final readonly class ScalarExporter implements VarExportInterface
     {
         $escapes = [
             '"' => '\\"',
-            '
-    {
-        if (preg_match('//u', $value) === 1) {
-            return true;
-        }
-
-        if (preg_last_error() === PREG_BAD_UTF8_ERROR) {
-            return false;
-        }
-
-        // A PCRE resource limit is not evidence of invalid UTF-8.
-        // Use the native JSON encoder as an independent validation fallback.
-        try {
-            json_encode($value, JSON_THROW_ON_ERROR);
-
-            return true;
-        } catch (\JsonException) {
-            return false;
-        }
-    }
-}
- => '\\
-    {
-        if (preg_match('//u', $value) === 1) {
-            return true;
-        }
-
-        if (preg_last_error() === PREG_BAD_UTF8_ERROR) {
-            return false;
-        }
-
-        // A PCRE resource limit is not evidence of invalid UTF-8.
-        // Use the native JSON encoder as an independent validation fallback.
-        try {
-            json_encode($value, JSON_THROW_ON_ERROR);
-
-            return true;
-        } catch (\JsonException) {
-            return false;
-        }
-    }
-}
-,
+            '$' => '\\$',
             "\\" => '\\\\',
             "\x7F" => '\\x7F',
         ];
