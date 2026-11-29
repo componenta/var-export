@@ -257,3 +257,45 @@ it('does not count enclosing closure scopes beyond a named callable owner', func
         unlink($path);
     }
 })->with(['function', 'method']);
+
+it('preserves the first unverifiable metadata diagnostic across parameters and closure attributes', function (
+    string $firstDefault,
+    string $body,
+    array $expectedContext,
+): void {
+    $attribute = '\\' . ClosurePayloadAttribute::class;
+    $path = createTemporaryPhpFile(
+        'componenta-metadata-order-',
+        "<?php\ndeclare(strict_types=1);\nreturn "
+        . '#[' . $attribute . '(4 + 4)] static fn ('
+        . '#[' . $attribute . '(2 + 2)] int $first = ' . $firstDefault
+        . ', int $second = 3 + 3): mixed => ' . $body . ';',
+    );
+
+    try {
+        $closure = requireClosureFile($path);
+        $error = sourceDiagnostic(static fn () => VarExport::withDefaults()->export($closure));
+
+        expect($error->context)->toBe($expectedContext)
+            ->and($error->getFile())->toBe($path)
+            ->and($error->getLine())->toBe(3);
+    } finally {
+        unlink($path);
+    }
+})->with([
+    'capture failure before metadata' => [
+        '1 + 1',
+        '$missing',
+        ['reason' => 'missing required arrow captures'],
+    ],
+    'default failure before attribute and later default' => [
+        '1 + 1',
+        '42',
+        ['reason' => 'parameter default for $first cannot be verified without executing user code'],
+    ],
+    'parameter attribute failure before later default and closure attribute' => [
+        '2',
+        '42',
+        ['reason' => 'attribute arguments for "' . ClosurePayloadAttribute::class . '" cannot be verified safely'],
+    ],
+]);

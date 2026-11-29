@@ -270,3 +270,68 @@ it('preserves mixed-case lexical self and parent types without changing the runt
         unlink($path);
     }
 });
+
+it('selects the correct same-line closure when only a parameter signature differs', function (
+    string $first,
+    string $second,
+    array $arguments,
+    string $firstType,
+    string $secondType,
+): void {
+    $path = createTemporaryPhpFile(
+        'componenta-distinct-parameter-shapes-',
+        '<?php declare(strict_types=1); return [static fn (' . $first . '): int => 11,'
+        . ' static fn (' . $second . '): int => 22];',
+    );
+
+    try {
+        [$originalFirst, $originalSecond] = requireSignatureClosurePair($path);
+        $exporter = VarExport::withDefaults();
+        $firstClosure = evaluateClosureExpression($exporter->export($originalFirst));
+        $secondClosure = evaluateClosureExpression($exporter->export($originalSecond));
+
+        expect($firstClosure(...$arguments))->toBe(11)
+            ->and($secondClosure(...$arguments))->toBe(22)
+            ->and((string) (new ReflectionFunction($firstClosure))->getParameters()[0]->getType())->toBe($firstType)
+            ->and((string) (new ReflectionFunction($secondClosure))->getParameters()[0]->getType())->toBe($secondType);
+
+        // Export order must not affect selection of another source candidate.
+        expect(evaluateClosureExpression($exporter->export($originalSecond))(...$arguments))->toBe(22)
+            ->and(evaluateClosureExpression($exporter->export($originalFirst))(...$arguments))->toBe(11);
+    } finally {
+        unlink($path);
+    }
+})->with([
+    'required nullable versus nonnullable' => ['int $value', '?int $value', [7], 'int', '?int'],
+    'non-null literal default' => ['int $value = 1', '?int $value = 1', [], 'int', '?int'],
+    'non-null constant default' => ['int $value = \PHP_INT_MAX', '?int $value = \PHP_INT_MAX', [], 'int', '?int'],
+    'untyped versus nullable' => ['$value = null', '?int $value = null', [], '', '?int'],
+    'different nullable types' => ['?int $value = null', '?string $value = null', [], '?int', '?string'],
+    'nullable union versus nonnullable' => ['int|false $value = false', 'int|false|null $value = false', [], 'int|false', 'int|false|null'],
+    'nullable iterable versus nonnullable' => ['iterable $value = []', '?iterable $value = []', [], 'iterable', '?iterable'],
+]);
+
+it('distinguishes required parameter counts and named argument contracts', function (): void {
+    $path = createTemporaryPhpFile(
+        'componenta-distinct-named-parameters-',
+        '<?php declare(strict_types=1); return ['
+        . 'static fn (int $first, int $last = 2): int => $first + $last, '
+        . 'static fn (int $second = 1, int $last = 2): int => $second * $last];',
+    );
+
+    try {
+        [$originalFirst, $originalSecond] = requireSignatureClosurePair($path);
+        $exporter = VarExport::withDefaults();
+        $first = evaluateClosureExpression($exporter->export($originalFirst));
+        $second = evaluateClosureExpression($exporter->export($originalSecond));
+
+        expect($first(first: 3))->toBe(5)
+            ->and($second(second: 3))->toBe(6)
+            ->and($second())->toBe(2)
+            ->and((new ReflectionFunction($first))->getNumberOfRequiredParameters())->toBe(1)
+            ->and((new ReflectionFunction($second))->getNumberOfRequiredParameters())->toBe(0)
+            ->and(static fn () => $first())->toThrow(\ArgumentCountError::class);
+    } finally {
+        unlink($path);
+    }
+});
