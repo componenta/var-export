@@ -43,7 +43,7 @@ final class UseVariableValueNodeFactory
 
         $expression = $varExport->export($value);
         try {
-            $statements = $parser->parse('<?php return ' . $expression . ';');
+            $statements = ParserLiteralDecoder::parse($parser, '<?php return ' . $expression . ';');
         } catch (Throwable $error) {
             throw new ExportException(
                 sprintf('Exporter returned an invalid expression for captured variable $%s.', $variable),

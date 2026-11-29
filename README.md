@@ -124,6 +124,8 @@ It rejects behavior that cannot be reproduced safely in a generated file, includ
 
 The provider source must not be modified after the runtime closure is created. PHP Reflection does not expose closure body opcodes, so a body-only edit that preserves the reflected location, signature, and captures cannot be detected safely without executing user code.
 
+When PHP-Parser's literal decoder fails because of a restrictive PCRE backtrack or recursion limit, export retries parsing with a bounded standard limit for that setting only. The previous setting is restored on success or failure. Ordinary syntax errors and unrelated failures are not retried; if parsing still fails, the library rejects the expression. Custom exporters run outside the retry.
+
 ## Trust boundary
 
 VarExport generates executable PHP, not sandboxed code. Export only trusted source-backed closures and use trusted custom exporters. The portability analysis preserves behavior; it does not restrict what a restored closure may do when invoked. Captured values may contain secrets that become part of the generated expression. Protect generated artifacts against unauthorized reads and writes, and do not evaluate untrusted generated code.

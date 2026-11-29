@@ -141,7 +141,7 @@ final class ClosureSourceResolver
 
         try {
             $parser = (new ParserFactory())->createForHostVersion();
-            $statements = $parser->parse($source);
+            $statements = ParserLiteralDecoder::parse($parser, $source);
         } catch (Throwable $error) {
             throw new ExportException(
                 sprintf('Cannot parse closure source file "%s".', $filename),
