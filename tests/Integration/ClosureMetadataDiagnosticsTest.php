@@ -98,3 +98,48 @@ it('rejects runtime metadata that would warn or deprecate instead of calling the
     'undefined array offset' => ['[1][2]', 'null', E_WARNING, 'Undefined array key 2', null],
     'lossy array key' => ['[1.5 => 8]', '[1 => 8]', E_DEPRECATED, 'loses precision', [1 => 8]],
 ]);
+
+it('preserves supported null-key literals and does not invoke the caller error handler during export', function (): void {
+    $literal = '[null => "value"]';
+    $path = createTemporaryPhpFile(
+        'componenta-null-key-inspection-',
+        '<?php declare(strict_types=1); return #[\\' . ClosurePayloadAttribute::class . '(' . $literal . ')]'
+        . ' static fn (array $value = ' . $literal . '): array => $value;',
+    );
+    $diagnostics = [];
+    set_error_handler(static function (int $level, string $message) use (&$diagnostics): true {
+        $diagnostics[] = [$level, $message];
+
+        return true;
+    });
+
+    try {
+        $original = requireClosureFile($path);
+        $diagnostics = [];
+        $expression = VarExport::withDefaults()->export($original);
+
+        expect($diagnostics)->toBe([]);
+
+        trigger_error('handler after successful export', E_USER_WARNING);
+        expect($diagnostics)->toBe([[E_USER_WARNING, 'handler after successful export']]);
+        $diagnostics = [];
+
+        $restored = evaluateClosureExpression($expression);
+        expect($restored())->toBe(['' => 'value'])
+            ->and((new ReflectionFunction($restored))->getAttributes(ClosurePayloadAttribute::class)[0]->getArguments())
+            ->toBe([['' => 'value']]);
+
+        if (PHP_VERSION_ID >= 80500) {
+            expect(count($diagnostics))->toBeGreaterThan(0);
+            foreach ($diagnostics as [$severity, $message]) {
+                expect($severity)->toBe(E_DEPRECATED)
+                    ->and($message)->toBe('Using null as an array offset is deprecated, use an empty string instead');
+            }
+        } else {
+            expect($diagnostics)->toBe([]);
+        }
+    } finally {
+        restore_error_handler();
+        unlink($path);
+    }
+});

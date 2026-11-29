@@ -4,7 +4,9 @@ declare(strict_types=1);
 
 namespace Componenta\VarExport\Internal;
 
+use Error;
 use ErrorException;
+use ReflectionException;
 
 /**
  * Prevent native metadata diagnostics from invoking the caller's error
@@ -21,7 +23,8 @@ final class ReflectionMetadataGuard
      * @template T
      * @param callable(): T $operation
      * @return T
-     * @throws ErrorException
+     * @throws ErrorException On an unexpected diagnostic during metadata inspection.
+     * @throws Error|ReflectionException Propagated from the native reflection operation.
      */
     public static function evaluate(callable $operation): mixed
     {
