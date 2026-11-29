@@ -179,3 +179,40 @@ it('keeps exports independent across many providers including oversized source f
         }
     }
 });
+
+it('reports the conflicting import line rather than the location of the runtime closure', function (): void {
+    $source = "<?php use DateTime as Alias;\n\n\nreturn static fn (): string => Alias::class;";
+    $path = createTemporaryPhpFile('componenta-import-line-', $source);
+    $exporter = VarExport::withDefaults();
+
+    try {
+        $closure = requireClosureFile($path);
+        $before = $exporter->export($closure);
+        overwriteFile(
+            $path,
+            "<?php use DateTime as Alias; use DateTimeImmutable as Alias;\n\n\nreturn static fn (): string => Alias::class;",
+        );
+
+        $caught = null;
+        try {
+            $exporter->export($closure);
+        } catch (ExportException $error) {
+            $caught = $error;
+        }
+
+        if (!$caught instanceof ExportException) {
+            throw new \LogicException('Expected conflicting imports to be rejected.');
+        }
+
+        expect($caught->getMessage())->toContain('Cannot resolve names')
+            ->and($caught->context)->toBe(['filename' => $path])
+            ->and($caught->getPrevious())->toBeInstanceOf(\PhpParser\Error::class)
+            ->and($caught->getFile())->toBe($path)
+            ->and($caught->getLine())->toBe(1);
+
+        overwriteFile($path, $source);
+        expect($exporter->export($closure))->toBe($before);
+    } finally {
+        unlink($path);
+    }
+});

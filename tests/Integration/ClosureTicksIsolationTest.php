@@ -119,3 +119,65 @@ it('accepts a combined strict declaration with ticks disabled and preserves invo
         unlink($path);
     }
 })->with(['0', '0.0', '"0"']);
+
+it('preserves tick-free closures when external tick directives do not affect their declaration', function (
+    string $source,
+): void {
+    $path = createTemporaryPhpFile(
+        'componenta-ticks-lexical-boundary-',
+        '<?php declare(strict_types=1); ' . str_replace(
+            '{closure}',
+            'static function (): int { $value = 41; return $value + 1; }',
+            $source,
+        ),
+    );
+
+    try {
+        $original = requireClosureFile($path);
+        $restored = evaluateClosureExpression(VarExport::withDefaults()->export($original));
+
+        // Native invocation is the independent oracle for compiler state.
+        expect(invokeWithTicks($original))->toBe([42, 0])
+            ->and(invokeWithTicks($restored))->toBe([42, 0]);
+    } finally {
+        unlink($path);
+    }
+})->with([
+    'later semicolon declaration' => ['return {closure}; declare(ticks=1);'],
+    'earlier unrelated scoped declaration' => ['declare(ticks=1) { $unused = 1; } return {closure};'],
+    'reset before declaration' => ['declare(ticks=1); declare(ticks=0); return {closure};'],
+    'reset inside scoped declaration' => ['declare(ticks=1) { declare(ticks=0); return {closure}; }'],
+    'nested declaration scoped to previous block' => ['declare(ticks=0) { declare(ticks=1); $unused = 1; } return {closure};'],
+]);
+
+it('rejects a closure affected by an enclosing scoped tick declaration', function (): void {
+    $path = createTemporaryPhpFile(
+        'componenta-active-scoped-ticks-',
+        "<?php\ndeclare(strict_types=1);\ndeclare(ticks=1) {\n"
+        . "return static function (): int { \$value = 41; return \$value + 1; };\n}",
+    );
+
+    try {
+        $original = requireClosureFile($path);
+        $result = invokeWithTicks($original);
+        expect($result[0])->toBe(42)
+            ->and($result[1])->toBeGreaterThan(0);
+
+        $caught = null;
+        try {
+            VarExport::withDefaults()->export($original);
+        } catch (ExportException $error) {
+            $caught = $error;
+        }
+
+        if (!$caught instanceof ExportException) {
+            throw new LogicException('Expected an active external tick declaration to be rejected.');
+        }
+
+        expect($caught->context)->toBe(['reason' => 'declare(ticks) cannot be preserved outside the closure expression'])
+            ->and($caught->getFile())->toBe($path)
+            ->and($caught->getLine())->toBe(3);
+    } finally {
+        unlink($path);
+    }
+});
