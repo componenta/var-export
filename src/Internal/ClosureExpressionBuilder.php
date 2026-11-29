@@ -32,7 +32,6 @@ use PhpParser\NodeTraverser;
 use PhpParser\NodeVisitor\CloningVisitor;
 use PhpParser\ParserFactory;
 use PhpParser\PhpVersion;
-use PhpParser\PrettyPrinter\Standard as PrettyPrinter;
 use ReflectionClass;
 use ReflectionFunction;
 
@@ -42,7 +41,7 @@ final class ClosureExpressionBuilder
     private const int MAX_CAPTURE_DEPTH = 64;
 
     private readonly UseVariableInliner $inliner;
-    private ?PrettyPrinter $printer = null;
+    private ?ClosurePrettyPrinter $printer = null;
 
     /** @var array<int, FuncCall> */
     private array $guardTemplates = [];
@@ -58,6 +57,7 @@ final class ClosureExpressionBuilder
         bool $sourceUsesStrictTypes,
         VarExport $varExport,
     ): string {
+        $node->setAttribute(ClosurePrettyPrinter::DOC_COMMENT_ATTRIBUTE, $reflection->getDocComment());
         $node = $this->inliner->inline(
             $node,
             self::usedVariables($reflection),
@@ -70,7 +70,7 @@ final class ClosureExpressionBuilder
         $node = $this->restoreRuntimeScope($node, $reflection);
         $node = $this->guardStrictTypes($node, $sourceUsesStrictTypes);
 
-        $printer = $this->printer ??= new PrettyPrinter([
+        $printer = $this->printer ??= new ClosurePrettyPrinter([
             'indent' => '    ',
             'phpVersion' => PhpVersion::getHostVersion(),
         ]);
