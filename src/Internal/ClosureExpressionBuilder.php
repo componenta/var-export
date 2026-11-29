@@ -29,7 +29,6 @@ use PhpParser\Node\Scalar\String_;
 use PhpParser\Node\Stmt\Declare_;
 use PhpParser\Node\Stmt\Return_;
 use PhpParser\NodeTraverser;
-use PhpParser\NodeVisitor\CloningVisitor;
 use PhpParser\ParserFactory;
 use PhpParser\PhpVersion;
 use ReflectionClass;
@@ -81,7 +80,7 @@ final class ClosureExpressionBuilder
     {
         $key = (int) $sourceUsesStrictTypes;
         $template = $this->guardTemplates[$key] ??= $this->createStrictTypesGuard($sourceUsesStrictTypes);
-        $nodes = (new NodeTraverser(new CloningVisitor()))->traverse([$template]);
+        $nodes = (new NodeTraverser(new DetachedSyntaxCloner()))->traverse([$template]);
         $guard = $nodes[0] ?? null;
         if (!$guard instanceof FuncCall || !$guard->name instanceof ClosureNode) {
             throw new \LogicException('Unable to copy the closure strict_types guard.');

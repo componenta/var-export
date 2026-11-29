@@ -14,7 +14,6 @@ use PhpParser\Node\Scalar\Int_;
 use PhpParser\Node\Scalar\String_;
 use PhpParser\Node\Stmt\Declare_;
 use PhpParser\NodeTraverser;
-use PhpParser\NodeVisitor\CloningVisitor;
 use PhpParser\NodeVisitor\NameResolver;
 use PhpParser\NodeVisitor\ParentConnectingVisitor;
 use ReflectionFunction;
@@ -121,8 +120,8 @@ final class ClosureSourceResolver
 
         $strictTypes = self::sourceUsesStrictTypes($snapshot->declarations(), $matches[0], $reflection);
         // Name resolution and portability analysis may mutate the selected expression.
-        // Never pass cached nodes to the expression builder.
-        $nodes = (new NodeTraverser(new CloningVisitor()))->traverse([$matches[0]]);
+        // Never pass cached nodes or links back to the snapshot to the builder.
+        $nodes = (new NodeTraverser(new DetachedSyntaxCloner()))->traverse([$matches[0]]);
         $node = $nodes[0] ?? null;
         if (!$node instanceof ClosureNode && !$node instanceof ArrowFunction) {
             throw new \LogicException('Unable to copy the resolved closure expression.');
