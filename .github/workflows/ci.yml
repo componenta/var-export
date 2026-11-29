@@ -92,3 +92,12 @@ jobs:
         env:
           COMPONENTA_MUTATION_MANIFEST: ${{ runner.temp }}/var-export-mutations.json
         run: composer mutation:recheck -- "$COMPONENTA_MUTATION_MANIFEST"
+      - name: Upload mutation inventory and replay report
+        if: ${{ !cancelled() }}
+        uses: actions/upload-artifact@v4
+        with:
+          name: mutation-report-php-${{ matrix.php }}
+          path: |
+            ${{ runner.temp }}/var-export-mutations.json
+            ${{ runner.temp }}/var-export-mutations.json.recheck.json
+          if-no-files-found: warn
