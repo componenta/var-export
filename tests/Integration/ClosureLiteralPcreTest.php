@@ -180,3 +180,112 @@ it('restores the caller PCRE limit if the retried source is invalid', function (
         unlink($path);
     }
 })->with([0, 1]);
+
+
+it('preserves cold docstring parsing under restricted PCRE limits without leaking diagnostics', function (
+    string $source,
+    int $limit,
+): void {
+    $path = createTemporaryPhpFile('componenta-docstring-pcre-', '<?php declare(strict_types=1); ' . $source);
+    $diagnostics = [];
+
+    try {
+        $original = requireClosureFile($path);
+        $baseline = VarExport::withDefaults()->export($original);
+        $previous = ini_set('pcre.backtrack_limit', (string) $limit);
+        set_error_handler(static function (int $severity, string $message) use (&$diagnostics): true {
+            $diagnostics[] = [$severity, $message];
+
+            return true;
+        });
+
+        try {
+            $expression = VarExport::withDefaults()->export($original);
+            $configuredLimit = ini_get('pcre.backtrack_limit');
+
+            // The caller's handler must still be installed after recovery.
+            trigger_error('caller handler after docstring parsing', E_USER_NOTICE);
+        } finally {
+            restore_error_handler();
+            if ($previous !== false) {
+                ini_set('pcre.backtrack_limit', $previous);
+            }
+        }
+
+        expect($diagnostics)->toBe([[E_USER_NOTICE, 'caller handler after docstring parsing']])
+            ->and($configuredLimit)->toBe((string) $limit)
+            ->and($expression)->toBe($baseline)
+            ->and(evaluateClosureExpression($expression)())->toBe($original());
+    } finally {
+        unlink($path);
+    }
+})->with([
+    'indented nowdoc' => [<<<'SOURCE'
+return static function (): string {
+    return <<<'TEXT'
+        literal $name
+            second line
+        TEXT;
+};
+SOURCE],
+    'indented heredoc' => [<<<'SOURCE'
+return static function (): string {
+    return <<<TEXT
+        first \xFF
+            second line
+        TEXT;
+};
+SOURCE],
+    'interpolated heredoc' => [<<<'SOURCE'
+$name = 'value';
+return static function () use ($name): string {
+    return <<<TEXT
+        {$name}
+            second line
+        TEXT;
+};
+SOURCE],
+])->with([0, 1]);
+
+it('does not leak docstring decoder diagnostics or leave a changed PCRE limit after a subsequent syntax error', function (): void {
+    $source = <<<'SOURCE'
+<?php declare(strict_types=1);
+$unused = <<<'TEXT'
+    first
+    TEXT;
+return static fn (): int => 42;
+SOURCE;
+    $path = createTemporaryPhpFile('componenta-docstring-pcre-failure-', $source);
+    $diagnostics = [];
+
+    try {
+        $original = requireClosureFile($path);
+        overwriteFile($path, $source . "\nfunction (");
+        $previous = ini_set('pcre.backtrack_limit', '0');
+        set_error_handler(static function (int $severity, string $message) use (&$diagnostics): true {
+            $diagnostics[] = [$severity, $message];
+
+            return true;
+        });
+
+        try {
+            $exporter = VarExport::withDefaults();
+            expect(fn (): string => $exporter->export($original))->toThrow(ExportException::class, 'Cannot parse');
+            expect(ini_get('pcre.backtrack_limit'))->toBe('0');
+            overwriteFile($path, $source);
+            $restored = evaluateClosureExpression($exporter->export($original));
+            expect(ini_get('pcre.backtrack_limit'))->toBe('0');
+            trigger_error('caller handler after failed parse', E_USER_NOTICE);
+        } finally {
+            restore_error_handler();
+            if ($previous !== false) {
+                ini_set('pcre.backtrack_limit', $previous);
+            }
+        }
+
+        expect($diagnostics)->toBe([[E_USER_NOTICE, 'caller handler after failed parse']])
+            ->and($restored())->toBe(42);
+    } finally {
+        unlink($path);
+    }
+});
