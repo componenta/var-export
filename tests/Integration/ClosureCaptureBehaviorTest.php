@@ -489,7 +489,7 @@ it('preserves native capture order in nested expressions and rejects a changed o
     'array unpack' => ['$a = [7]; $b = [9];', '[...$a, ...$b]', '[...$b, ...$a]', ['a' => [7], 'b' => [9]]],
 ]);
 
-it('still uses conservative capture matching when expression traversal order is not verified', function (): void {
+it('preserves capture metadata for nested function calls in arrays', function (): void {
     $path = createTemporaryPhpFile(
         'componenta-arrow-unverified-order-',
         '<?php declare(strict_types=1); $a = 7; $b = 9; return static fn (): array => [\max($b, $a), $a];',
@@ -501,6 +501,157 @@ it('still uses conservative capture matching when expression traversal order is 
         expect($restored())->toBe([9, 7])
             ->and((new ReflectionFunction($restored))->getClosureUsedVariables())
             ->toBe((new ReflectionFunction($original))->getClosureUsedVariables());
+    } finally {
+        unlink($path);
+    }
+});
+
+
+it('distinguishes same-line arrows with native capture order in calls and interpolated strings', function (
+    string $setup,
+    string $firstBody,
+    string $secondBody,
+    array $firstCaptures,
+    array $secondCaptures,
+    array $arguments,
+): void {
+    $path = createTemporaryPhpFile(
+        'componenta-call-capture-order-',
+        '<?php declare(strict_types=1); ' . $setup . ' return ['
+        . 'static fn (mixed $receiver = null) => ' . $firstBody . ', '
+        . 'static fn (mixed $receiver = null) => ' . $secondBody . '];',
+    );
+
+    try {
+        $closures = require $path;
+        if (!is_array($closures) || !($closures[0] ?? null) instanceof Closure || !($closures[1] ?? null) instanceof Closure) {
+            throw new LogicException('Expected two source closures.');
+        }
+
+        $exporter = VarExport::withDefaults();
+        foreach ([$firstCaptures, $secondCaptures] as $index => $captures) {
+            $original = $closures[$index] ?? null;
+            if (!$original instanceof Closure) {
+                throw new LogicException('Expected a source closure.');
+            }
+
+            // Use the native capture map, including order, as the oracle.
+            expect((new ReflectionFunction($original))->getClosureUsedVariables())->toBe($captures);
+            $restored = evaluateClosureExpression($exporter->export($original));
+
+            expect((new ReflectionFunction($restored))->getClosureUsedVariables())->toBe($captures)
+                ->and($restored(...$arguments))->toEqual($original(...$arguments));
+        }
+    } finally {
+        unlink($path);
+    }
+})->with([
+    'function arguments' => ['$a = 7; $b = 9;', '\max($a, $b)', '\max($b, $a)', ['a' => 7, 'b' => 9], ['b' => 9, 'a' => 7], []],
+    'named arguments' => ['$a = 1; $b = 2;', '\substr("abcdef", offset: $a, length: $b)', '\substr("abcdef", length: $b, offset: $a)', ['a' => 1, 'b' => 2], ['b' => 2, 'a' => 1], []],
+    'dynamic callable' => ['$fn = "max"; $a = 7; $b = 9;', '$fn($a, $b)', '$fn($b, $a)', ['fn' => 'max', 'a' => 7, 'b' => 9], ['fn' => 'max', 'b' => 9, 'a' => 7], []],
+    'spread arguments' => ['$a = [7]; $b = [9];', '\max(...$a, ...$b)', '\max(...$b, ...$a)', ['a' => [7], 'b' => [9]], ['b' => [9], 'a' => [7]], []],
+    'method arguments' => [
+        '$a = 1; $b = 2;',
+        '$receiver->formatPair($a, $b)',
+        '$receiver->formatPair($b, $a)',
+        ['a' => 1, 'b' => 2],
+        ['b' => 2, 'a' => 1],
+        [new class {
+            public function formatPair(int $a, int $b): array
+            {
+                return [$a, $b];
+            }
+        }],
+    ],
+    'nullsafe method arguments' => ['$a = 7; $b = 9;', '$receiver?->formatPair($a, $b)', '$receiver?->formatPair($b, $a)', ['a' => 7, 'b' => 9], ['b' => 9, 'a' => 7], [null]],
+    'static call' => [
+        '$a = 7; $b = 9;',
+        '\DateTimeImmutable::createFromFormat("!H:i", \sprintf("%02d:%02d", $a, $b))?->format("H:i")',
+        '\DateTimeImmutable::createFromFormat("!H:i", \sprintf("%02d:%02d", $b, $a))?->format("H:i")',
+        ['a' => 7, 'b' => 9],
+        ['b' => 9, 'a' => 7],
+        [],
+    ],
+    'constructor' => ['$a = 7; $b = 9;', 'new \ArrayIterator([$a, $b])', 'new \ArrayIterator([$b, $a])', ['a' => 7, 'b' => 9], ['b' => 9, 'a' => 7], []],
+    'interpolation' => ['$a = 7; $b = 9;', '"$a/$b/$a"', '"$b/$a/$b"', ['a' => 7, 'b' => 9], ['b' => 9, 'a' => 7], []],
+    'isset' => ['$a = 7; $b = null;', 'isset($a, $b)', 'isset($b, $a)', ['a' => 7, 'b' => null], ['b' => null, 'a' => 7], []],
+    'empty' => ['$a = 7; $b = 9;', 'empty($a - $b)', 'empty($b - $a)', ['a' => 7, 'b' => 9], ['b' => 9, 'a' => 7], []],
+]);
+
+it('uses nested arrow bodies and explicit use lists when distinguishing enclosing arrows', function (string $inner): void {
+    $first = str_replace(['{first}', '{second}'], ['$a', '$b'], $inner);
+    $second = str_replace(['{first}', '{second}'], ['$b', '$a'], $inner);
+    $path = createTemporaryPhpFile(
+        'componenta-nested-implicit-order-',
+        '<?php declare(strict_types=1); $a = 7; $b = 9; return [static fn (): \Closure => '
+        . $first . ', static fn (): \Closure => ' . $second . '];',
+    );
+
+    try {
+        $closures = require $path;
+        if (!is_array($closures) || !($closures[0] ?? null) instanceof Closure || !($closures[1] ?? null) instanceof Closure) {
+            throw new LogicException('Expected two nested closure factories.');
+        }
+
+        $exporter = VarExport::withDefaults();
+        foreach ([['a' => 7, 'b' => 9], ['b' => 9, 'a' => 7]] as $index => $expected) {
+            $original = $closures[$index] ?? null;
+            if (!$original instanceof Closure) {
+                throw new LogicException('Expected a factory.');
+            }
+
+            expect((new ReflectionFunction($original))->getClosureUsedVariables())->toBe($expected);
+            $restored = evaluateClosureExpression($exporter->export($original));
+            $nativeInner = $original();
+            $restoredInner = $restored();
+            if (!$nativeInner instanceof Closure || !$restoredInner instanceof Closure) {
+                throw new LogicException('Expected a nested closure.');
+            }
+
+            expect((new ReflectionFunction($restored))->getClosureUsedVariables())->toBe($expected)
+                ->and((new ReflectionFunction($restoredInner))->getClosureUsedVariables())
+                ->toBe((new ReflectionFunction($nativeInner))->getClosureUsedVariables())
+                ->and($restoredInner())->toBe($nativeInner());
+        }
+    } finally {
+        unlink($path);
+    }
+})->with([
+    'nested arrow' => ['static fn (): array => [{first}, {second}]'],
+    'explicit nested closure' => ['static function () use ({first}, {second}): array { return [{first}, {second}]; }'],
+]);
+
+it('compares capture order without executing a first-class callable conversion', function (): void {
+    $path = createTemporaryPhpFile(
+        'componenta-callable-order-',
+        '<?php declare(strict_types=1); $fn = "strlen"; $value = 7; return ['
+        . 'static fn (): array => [$fn(...), $value], static fn (): array => [$value, $fn(...)]];',
+    );
+
+    try {
+        $closures = require $path;
+        if (!is_array($closures) || !($closures[0] ?? null) instanceof Closure || !($closures[1] ?? null) instanceof Closure) {
+            throw new LogicException('Expected two closures.');
+        }
+
+        $exporter = VarExport::withDefaults();
+        foreach ([['fn' => 'strlen', 'value' => 7], ['value' => 7, 'fn' => 'strlen']] as $index => $expected) {
+            $original = $closures[$index] ?? null;
+            if (!$original instanceof Closure) {
+                throw new LogicException('Expected a closure.');
+            }
+
+            $restored = evaluateClosureExpression($exporter->export($original));
+            $values = $restored();
+            if (!is_array($values) || !($values[$index] ?? null) instanceof Closure) {
+                throw new LogicException('Expected the callable at its original array position.');
+            }
+
+            expect((new ReflectionFunction($original))->getClosureUsedVariables())->toBe($expected)
+                ->and((new ReflectionFunction($restored))->getClosureUsedVariables())->toBe($expected)
+                ->and($values[$index]('abc'))->toBe(3)
+                ->and($values[1 - $index])->toBe(7);
+        }
     } finally {
         unlink($path);
     }

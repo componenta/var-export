@@ -102,7 +102,7 @@ final class ClosureBodyMetadataMatcher
     /**
      * @param array<string, true> $names
      */
-    private static function collectKnownCaptureOrder(Node\Expr $node, array &$names): bool
+    private static function collectKnownCaptureOrder(Node $node, array &$names): bool
     {
         if ($node instanceof Variable && is_string($node->name)) {
             $names[$node->name] = true;
@@ -135,8 +135,58 @@ final class ClosureBodyMetadataMatcher
                 && ($node->dim === null || self::collectKnownCaptureOrder($node->dim, $names));
         }
 
+        if ($node instanceof ArrowFunction || $node instanceof Empty_) {
+            // Zend discovers captures in nested arrow bodies before
+            // excluding parameters of the enclosing arrow.
+            return self::collectKnownCaptureOrder($node->expr, $names);
+        }
+
+        if ($node instanceof ClosureNode) {
+            // The outer arrow captures the nested closure's explicit use
+            // list, never its body or parameters.
+            foreach ($node->uses as $use) {
+                if (!self::collectKnownCaptureOrder($use->var, $names)) {
+                    return false;
+                }
+            }
+
+            return true;
+        }
+
+        if ($node instanceof Node\Expr\FuncCall) {
+            return self::collectKnownCaptureSequence([$node->name, ...$node->args], $names);
+        }
+
+        if ($node instanceof Node\Expr\MethodCall || $node instanceof Node\Expr\NullsafeMethodCall) {
+            return self::collectKnownCaptureSequence([$node->var, $node->name, ...$node->args], $names);
+        }
+
+        if ($node instanceof Node\Expr\StaticCall) {
+            return self::collectKnownCaptureSequence([$node->class, $node->name, ...$node->args], $names);
+        }
+
+        if ($node instanceof Node\Expr\New_) {
+            return self::collectKnownCaptureSequence([$node->class, ...$node->args], $names);
+        }
+
+        if ($node instanceof Node\Arg) {
+            return self::collectKnownCaptureOrder($node->value, $names);
+        }
+
+        if ($node instanceof Node\Scalar\InterpolatedString) {
+            return self::collectKnownCaptureSequence($node->parts, $names);
+        }
+
+        if ($node instanceof Isset_) {
+            return self::collectKnownCaptureSequence($node->vars, $names);
+        }
+
         if (!$node instanceof Array_) {
-            return $node instanceof Node\Scalar\Int_
+            return $node instanceof Node\Name
+                || $node instanceof Node\Identifier
+                || $node instanceof Node\VariadicPlaceholder
+                || $node instanceof Node\InterpolatedStringPart
+                || $node instanceof Node\Scalar\Int_
                 || $node instanceof Node\Scalar\Float_
                 || $node instanceof Node\Scalar\String_
                 || $node instanceof Node\Expr\ConstFetch;
@@ -149,6 +199,21 @@ final class ClosureBodyMetadataMatcher
                 || !self::collectKnownCaptureOrder($item->value, $names)
                 || ($item->key !== null && !self::collectKnownCaptureOrder($item->key, $names))
             ) {
+                return false;
+            }
+        }
+
+        return true;
+    }
+
+    /**
+     * @param array<array-key, Node> $nodes
+     * @param array<string, true> $names
+     */
+    private static function collectKnownCaptureSequence(array $nodes, array &$names): bool
+    {
+        foreach ($nodes as $node) {
+            if (!self::collectKnownCaptureOrder($node, $names)) {
                 return false;
             }
         }
