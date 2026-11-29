@@ -151,4 +151,13 @@ composer benchmark
 
 The supported test matrix is PHP 8.4 and PHP 8.5.
 
+Pest selects tests using line coverage, so a lazily initialized cache may be covered only by the first test that initializes it. To independently recheck surviving, uncovered and timed-out mutations with the entire test suite, generate an inventory and replay it in the same checkout and dependency installation:
+
+```bash
+COMPONENTA_MUTATION_MANIFEST=/tmp/var-export-mutations.json composer mutation
+composer mutation:recheck -- /tmp/var-export-mutations.json
+```
+
+Run the second command even if Pest reports a score below 90%. It verifies the unmutated suite first, then counts additional detections only when a test failure or error is recorded in JUnit. It retains every mutation in the denominator and never counts timeouts as detections. The original Pest threshold remains unchanged; the supplemental rechecked score is reported separately. CI runs both checks.
+
 The benchmark reports median microseconds per operation over five samples for scalars, arrays, enums, closure export with a fresh and reused exporter, and loading generated closure expressions. Run it on the same PHP version and machine when comparing revisions; do not compare absolute timings across environments.

@@ -110,16 +110,11 @@ function recheckMutations(string $manifestPath): int
         foreach ($manifest['mutations'] as $entry) {
             if (!is_array($entry) || !is_string($entry['id'] ?? null)
                 || !is_string($entry['source'] ?? null) || !is_string($entry['mutant'] ?? null)
+                || !is_string($entry['source_hash'] ?? null) || !is_string($entry['mutant_hash'] ?? null)
                 || !is_string($entry['result'] ?? null)
                 || !in_array($entry['result'], ['tested', 'untested', 'uncovered', 'timeout'], true)
             ) {
                 throw new RuntimeException('Unexpected or incomplete mutation result.');
-            }
-
-            if ($entry['result'] === 'tested') {
-                ++$pestDetected;
-
-                continue;
             }
 
             $source = realpath($entry['source']);
@@ -130,6 +125,18 @@ function recheckMutations(string $manifestPath): int
                 || !is_file($source) || !is_file($mutant)
             ) {
                 throw new RuntimeException('Mutation source paths are missing or outside the expected directories.');
+            }
+
+            if (hash_file('sha256', $source) !== $entry['source_hash']
+                || hash_file('sha256', $mutant) !== $entry['mutant_hash']
+            ) {
+                throw new RuntimeException('The source or generated mutation changed after the Pest run.');
+            }
+
+            if ($entry['result'] === 'tested') {
+                ++$pestDetected;
+
+                continue;
             }
 
             $result = runMutationSuite($junit, $source, $mutant);

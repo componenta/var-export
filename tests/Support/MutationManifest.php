@@ -28,10 +28,18 @@ final readonly class MutationManifest implements FinishMutationSuiteSubscriber
                     throw new RuntimeException('A generated mutation file is unavailable.');
                 }
 
+                $sourceHash = hash_file('sha256', $source);
+                $mutantHash = hash_file('sha256', $mutant);
+                if ($sourceHash === false || $mutantHash === false) {
+                    throw new RuntimeException('Cannot verify the generated mutation files.');
+                }
+
                 $entries[] = [
                     'id' => $mutation->id,
                     'source' => $source,
                     'mutant' => $mutant,
+                    'source_hash' => $sourceHash,
+                    'mutant_hash' => $mutantHash,
                     'mutator' => $mutation->mutator,
                     'line' => $mutation->startLine,
                     'result' => $test->result()->value,
