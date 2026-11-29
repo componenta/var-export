@@ -17,7 +17,7 @@ use PhpParser\Node\Scalar\String_;
 /** @internal Recognize potentially file-dependent constant lookups without running user code. */
 final class ClosureHaltOffsetLookup
 {
-    /** @param array<string, mixed> $captures */
+    /** @param array<array-key, mixed> $captures */
     public static function matches(FuncCall $call, array $captures): bool
     {
         if (!$call->name instanceof Name || count($call->args) !== 1) {
@@ -45,7 +45,7 @@ final class ClosureHaltOffsetLookup
         return is_string($value) && ltrim($value, '\\') === '__COMPILER_HALT_OFFSET__';
     }
 
-    /** @param array<string, mixed> $captures */
+    /** @param array<array-key, mixed> $captures */
     private static function unpackedValue(Node\Expr $expression, string $parameter, array $captures): mixed
     {
         if ($expression instanceof Array_) {
@@ -75,7 +75,7 @@ final class ClosureHaltOffsetLookup
         return is_int($key) || $key === $parameter ? $value[$key] : null;
     }
 
-    /** @param array<string, mixed> $captures */
+    /** @param array<array-key, mixed> $captures */
     private static function knownValue(Node\Expr $expression, array $captures): mixed
     {
         if ($expression instanceof String_ || $expression instanceof Int_) {

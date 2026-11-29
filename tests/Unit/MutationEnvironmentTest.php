@@ -58,6 +58,9 @@ it('binds the mutation inventory to source, test, configuration and dependency c
                 \RecursiveIteratorIterator::CHILD_FIRST,
             );
             foreach ($iterator as $entry) {
+                if (!$entry instanceof \SplFileInfo) {
+                    throw new RuntimeException('Unexpected filesystem iterator entry.');
+                }
                 if ($entry->isDir()) {
                     rmdir($entry->getPathname());
                 } else {

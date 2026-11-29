@@ -28,10 +28,10 @@ final class ClosurePortabilityAnalyzer extends NodeVisitorAbstract
     /** @var array<string, true>|null */
     private ?array $userConstants = null;
 
-    /** @var list<array<string, mixed>> */
+    /** @var list<array<array-key, mixed>> */
     private array $captureScopes = [];
 
-    /** @param array<string, mixed> $captures */
+    /** @param array<array-key, mixed> $captures */
     public function __construct(
         private readonly string $filename,
         private readonly int $line,
