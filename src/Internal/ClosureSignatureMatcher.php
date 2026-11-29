@@ -94,7 +94,7 @@ final class ClosureSignatureMatcher
             || $node->type instanceof NullableType
             || $node->default === null
             || !$parameter->allowsNull()
-            || $parameter->isDefaultValueConstant()
+            || ($parameter->isDefaultValueAvailable() && $parameter->isDefaultValueConstant())
         ) {
             return false;
         }
