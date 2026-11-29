@@ -137,9 +137,8 @@ final class ClosureSourceResolver
         }
 
         try {
-            $statements = (new ParserFactory())
-                ->createForHostVersion()
-                ->parse($source);
+            $parser = (new ParserFactory())->createForHostVersion();
+            $statements = $parser->parse($source);
         } catch (Throwable $error) {
             throw new ExportException(
                 sprintf('Cannot parse closure source file "%s".', $filename),
@@ -172,7 +171,7 @@ final class ClosureSourceResolver
         }
 
         $statements = (new NodeTraverser(new ParentConnectingVisitor()))->traverse($statements);
-        $snapshot = new ClosureSourceSnapshot($source, $statements);
+        $snapshot = new ClosureSourceSnapshot($source, $statements, $parser->getTokens());
         if (strlen($source) <= self::MAX_CACHED_SOURCE_BYTES) {
             if (count($this->cache) >= self::MAX_CACHED_FILES) {
                 array_shift($this->cache);
