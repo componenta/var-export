@@ -134,9 +134,20 @@ final class ClosureSignatureMatcher
             $runtimeName = $parameter->getDefaultValueConstantName();
             $sourceName = self::constantDefaultName($default);
 
-            return is_string($runtimeName)
-                && $sourceName !== null
-                && ltrim($runtimeName, '\\') === ltrim($sourceName, '\\');
+            if ($sourceName !== null) {
+                return is_string($runtimeName)
+                    && ltrim($runtimeName, '\\') === ltrim($sourceName, '\\');
+            }
+
+            // Zend can fold a conditional or a dynamic class-constant
+            // expression into a direct constant fetch. A literal or direct
+            // construction cannot match that metadata; an otherwise
+            // unverifiable expression remains a possible source candidate.
+            if ($default instanceof New_ || ClosureLiteralValueMatcher::evaluate($default)['verifiable']) {
+                return false;
+            }
+
+            throw self::unverifiableDefault($parameter, $reflection);
         }
 
         $sourceValue = ClosureLiteralValueMatcher::evaluate($default);
@@ -156,14 +167,7 @@ final class ClosureSignatureMatcher
             || $runtimeSyntax === null
             || ClosureLiteralValueMatcher::reflectionExpressionMayExecute($runtimeSyntax)
         ) {
-            throw ExportException::nonPortableClosure(
-                sprintf(
-                    'parameter default for $%s cannot be verified without executing user code',
-                    $parameter->getName(),
-                ),
-                $reflection->getFileName() ?: null,
-                $reflection->getStartLine() ?: null,
-            );
+            throw self::unverifiableDefault($parameter, $reflection);
         }
 
         try {
@@ -184,6 +188,20 @@ final class ClosureSignatureMatcher
         }
 
         return ClosureLiteralValueMatcher::sameValue($runtimeValue, $expected);
+    }
+
+    private static function unverifiableDefault(
+        ReflectionParameter $parameter,
+        ReflectionFunction $reflection,
+    ): ExportException {
+        return ExportException::nonPortableClosure(
+            sprintf(
+                'parameter default for $%s cannot be verified without executing user code',
+                $parameter->getName(),
+            ),
+            $reflection->getFileName() ?: null,
+            $reflection->getStartLine() ?: null,
+        );
     }
 
     private static function nodeType(
