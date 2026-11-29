@@ -7,6 +7,7 @@ namespace Componenta\VarExport\Tests\Integration;
 use Symfony\Component\Process\Process;
 
 use function Componenta\VarExport\Tests\Support\createTemporaryPhpFile;
+use function Componenta\VarExport\Tests\Support\phpSubprocessCommand;
 
 it('recovers from native PCRE recursion exhaustion without changing the caller settings or hiding syntax errors', function (
     int $backtrackLimit,
@@ -91,8 +92,7 @@ PHP,
     );
 
     try {
-        $process = new Process([
-            PHP_BINARY,
+        $process = new Process(phpSubprocessCommand(
             '-d',
             'pcre.jit=0',
             '-d',
@@ -102,7 +102,7 @@ PHP,
             $runner,
             dirname(__DIR__, 2) . '/vendor/autoload.php',
             (string) $backtrackLimit,
-        ], timeout: 30);
+        ), timeout: 30);
         $process->run();
 
         expect($process->getErrorOutput())->toBe('')

@@ -7,12 +7,13 @@ namespace Componenta\VarExport\Tests\Integration;
 use Componenta\VarExport\Exception\ExportException;
 use Componenta\VarExport\Tests\Fixture\ClosurePayloadAttribute;
 use Componenta\VarExport\VarExport;
-use LogicException;
 use ReflectionFunction;
+use Symfony\Component\Process\Process;
 
 use function Componenta\VarExport\Tests\Support\createTemporaryPhpFile;
 use function Componenta\VarExport\Tests\Support\evaluateClosureExpression;
 use function Componenta\VarExport\Tests\Support\overwriteFile;
+use function Componenta\VarExport\Tests\Support\phpSubprocessCommand;
 use function Componenta\VarExport\Tests\Support\requireClosureFile;
 
 it('rejects stale defaults and attribute arguments without invoking conversions on global constant objects', function (
@@ -78,23 +79,11 @@ PHP,
     );
 
     try {
-        $process = proc_open([PHP_BINARY, $runner], [1 => ['pipe', 'w'], 2 => ['pipe', 'w']], $pipes);
-        if (!is_resource($process)) {
-            throw new LogicException('Unable to start the PHP metadata safety test.');
-        }
-
-        try {
-            $stdout = stream_get_contents($pipes[1]);
-            $stderr = stream_get_contents($pipes[2]);
-        } finally {
-            fclose($pipes[1]);
-            fclose($pipes[2]);
-            $status = proc_close($process);
-        }
-
-        expect($status)->toBe(0)
-            ->and($stderr)->toBe('')
-            ->and($stdout)->toBe('rejected:0:42');
+        $process = new Process(phpSubprocessCommand($runner), timeout: 30);
+        $process->run();
+        expect($process->getErrorOutput())->toBe('')
+            ->and($process->getExitCode())->toBe(0)
+            ->and($process->getOutput())->toBe('rejected:0:42');
     } finally {
         unlink($runner);
     }

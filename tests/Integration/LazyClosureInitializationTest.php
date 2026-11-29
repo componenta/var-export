@@ -4,9 +4,10 @@ declare(strict_types=1);
 
 namespace Componenta\VarExport\Tests\Integration;
 
-use LogicException;
+use Symfony\Component\Process\Process;
 
 use function Componenta\VarExport\Tests\Support\createTemporaryPhpFile;
+use function Componenta\VarExport\Tests\Support\phpSubprocessCommand;
 
 it('does not initialize the PHP pretty printer on the non-closure export path', function (): void {
     $runner = createTemporaryPhpFile(
@@ -26,23 +27,11 @@ it('does not initialize the PHP pretty printer on the non-closure export path', 
     );
 
     try {
-        $process = proc_open([PHP_BINARY, $runner], [1 => ['pipe', 'w'], 2 => ['pipe', 'w']], $pipes);
-        if (!is_resource($process)) {
-            throw new LogicException('Unable to start the PHP lazy-initialization test process.');
-        }
-
-        try {
-            $stdout = stream_get_contents($pipes[1]);
-            $stderr = stream_get_contents($pipes[2]);
-        } finally {
-            fclose($pipes[1]);
-            fclose($pipes[2]);
-            $status = proc_close($process);
-        }
-
-        expect($status)->toBe(0)
-            ->and($stderr)->toBe('')
-            ->and($stdout)->toBe('42');
+        $process = new Process(phpSubprocessCommand($runner), timeout: 30);
+        $process->run();
+        expect($process->getErrorOutput())->toBe('')
+            ->and($process->getExitCode())->toBe(0)
+            ->and($process->getOutput())->toBe('42');
     } finally {
         unlink($runner);
     }

@@ -160,6 +160,6 @@ COMPONENTA_MUTATION_MANIFEST=/tmp/var-export-mutations.json composer mutation
 composer mutation:recheck -- /tmp/var-export-mutations.json
 ```
 
-Run the second command even if Pest reports a score below 90%. It verifies the unmutated suite first, then counts additional detections only when a test failure or error is recorded in JUnit. It retains every mutation in the denominator and never counts timeouts as detections. The original Pest threshold remains unchanged; the supplemental rechecked score is reported separately. CI runs both checks.
+Run the second command even if Pest reports a score below 90%. It verifies the unmutated suite first, then counts additional detections only when a test failure or error is recorded in JUnit. It retains every mutation in the denominator and never counts timeouts as detections. The original Pest threshold remains unchanged; the supplemental rechecked score is reported separately. CI runs both checks. PHP subprocess tests inherit the active mutation through a test-only bootstrap, so they exercise the same source replacement as the main Pest process rather than silently loading the original implementation.
 
 The benchmark reports median microseconds per operation over five samples for scalars, arrays, enums, closure export with a fresh and reused exporter, and loading generated closure expressions. Run it on the same PHP version and machine when comparing revisions; do not compare absolute timings across environments.

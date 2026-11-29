@@ -101,3 +101,9 @@ function openMemoryStream()
 
     return $resource;
 }
+
+/** @return list<string> */
+function phpSubprocessCommand(string ...$arguments): array
+{
+    return [PHP_BINARY, '-d', 'auto_prepend_file=' . __DIR__ . '/subprocess-bootstrap.php', ...array_values($arguments)];
+}
