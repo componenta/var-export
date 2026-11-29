@@ -24,6 +24,19 @@ final readonly class SignatureTestOptions
     }
 }
 
+/** @return array{Closure, Closure} */
+function requireSignatureClosurePair(string $path): array
+{
+    // A require inside Pest's bound test closure would attach its $this
+    // to a nonstatic provider closure. Load in an ordinary function scope.
+    $closures = require $path;
+    if (!is_array($closures) || !($closures[0] ?? null) instanceof Closure || !($closures[1] ?? null) instanceof Closure) {
+        throw new LogicException('Expected two closures.');
+    }
+
+    return [$closures[0], $closures[1]];
+}
+
 it('distinguishes static and unbound nonstatic closures sharing a source line', function (): void {
     $path = createTemporaryPhpFile(
         'componenta-static-signature-',
@@ -31,10 +44,7 @@ it('distinguishes static and unbound nonstatic closures sharing a source line', 
     );
 
     try {
-        $closures = require $path;
-        if (!is_array($closures) || !($closures[0] ?? null) instanceof Closure || !($closures[1] ?? null) instanceof Closure) {
-            throw new LogicException('Expected two closures.');
-        }
+        $closures = requireSignatureClosurePair($path);
 
         $exporter = VarExport::withDefaults();
         $first = evaluateClosureExpression($exporter->export($closures[0]));
@@ -58,10 +68,7 @@ it('preserves return by-reference behavior while disambiguating identical parame
     );
 
     try {
-        $closures = require $path;
-        if (!is_array($closures) || !($closures[0] ?? null) instanceof Closure || !($closures[1] ?? null) instanceof Closure) {
-            throw new LogicException('Expected two closures.');
-        }
+        $closures = requireSignatureClosurePair($path);
 
         $exporter = VarExport::withDefaults();
         $first = evaluateClosureExpression($exporter->export($closures[0]));
@@ -96,18 +103,11 @@ it('selects the correct same-line closure based on attribute argument count name
     );
 
     try {
-        $closures = require $path;
-        if (!is_array($closures) || !($closures[0] ?? null) instanceof Closure || !($closures[1] ?? null) instanceof Closure) {
-            throw new LogicException('Expected two closures.');
-        }
+        $closures = requireSignatureClosurePair($path);
 
         $exporter = VarExport::withDefaults();
         foreach ([$firstArguments, $secondArguments] as $index => $expected) {
             $original = $closures[$index];
-            if (!$original instanceof Closure) {
-                throw new LogicException('Expected a closure.');
-            }
-
             $restored = evaluateClosureExpression($exporter->export($original));
             $reflection = new ReflectionFunction($restored);
             $attributes = $parameter
