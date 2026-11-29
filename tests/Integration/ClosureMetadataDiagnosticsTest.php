@@ -115,28 +115,30 @@ it('preserves supported null-key literals and does not invoke the caller error h
 
     try {
         $original = requireClosureFile($path);
-        $diagnostics = [];
+        $beforeExport = $diagnostics;
         $expression = VarExport::withDefaults()->export($original);
 
-        expect($diagnostics)->toBe([]);
+        expect($diagnostics)->toBe($beforeExport);
 
         trigger_error('handler after successful export', E_USER_WARNING);
-        expect($diagnostics)->toBe([[E_USER_WARNING, 'handler after successful export']]);
-        $diagnostics = [];
+        expect($diagnostics)->toBe([...$beforeExport, [E_USER_WARNING, 'handler after successful export']]);
+        $beforeInvocation = count($diagnostics);
 
         $restored = evaluateClosureExpression($expression);
         expect($restored())->toBe(['' => 'value'])
             ->and((new ReflectionFunction($restored))->getAttributes(ClosurePayloadAttribute::class)[0]->getArguments())
             ->toBe([['' => 'value']]);
 
+        $invocationDiagnostics = array_slice($diagnostics, $beforeInvocation);
         if (PHP_VERSION_ID >= 80500) {
-            expect(count($diagnostics))->toBeGreaterThan(0);
-            foreach ($diagnostics as [$severity, $message]) {
-                expect($severity)->toBe(E_DEPRECATED)
-                    ->and($message)->toBe('Using null as an array offset is deprecated, use an empty string instead');
-            }
+            expect(count($invocationDiagnostics))->toBeGreaterThan(0);
+            expect($invocationDiagnostics)->toBe(array_fill(
+                0,
+                count($invocationDiagnostics),
+                [E_DEPRECATED, 'Using null as an array offset is deprecated, use an empty string instead'],
+            ));
         } else {
-            expect($diagnostics)->toBe([]);
+            expect($invocationDiagnostics)->toBe([]);
         }
     } finally {
         restore_error_handler();
