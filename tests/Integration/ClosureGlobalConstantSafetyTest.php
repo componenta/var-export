@@ -28,6 +28,8 @@ class ConstantConversionProbe {
     }
 }
 define('COMPONENTA_OBJECT', new ConstantConversionProbe());
+// A named attribute argument called value is not a constant reference.
+define('value', 123);
 define('ComponentaConstantNs\LOCAL_OBJECT', new ConstantConversionProbe());
 define('ComponentaConstantNs\LOCAL_ARRAY', [new ConstantConversionProbe()]);
 $expression = match ($lookup) {
@@ -91,3 +93,23 @@ PHP,
     }
 })->with(['default', 'attribute', 'parameter attribute'])
     ->with(['global fallback', 'qualified global', 'local case variant', 'nested array']);
+
+it('rejects a user constant even when only the case of its namespace differs', function (): void {
+    // A unique scalar constant avoids collision with other tests in this process.
+    $namespace = 'ComponentaConstantCase' . bin2hex(random_bytes(8));
+    define($namespace . '\\VALUE', 42);
+    $reference = '\\' . strtolower($namespace) . '\\VALUE';
+    $path = createTemporaryPhpFile(
+        'componenta-constant-case-',
+        '<?php declare(strict_types=1); return static fn (): int => ' . $reference . ';',
+    );
+
+    try {
+        $closure = \Componenta\VarExport\Tests\Support\requireClosureFile($path);
+        expect($closure())->toBe(42);
+        expect(fn (): string => \Componenta\VarExport\VarExport::withDefaults()->export($closure))
+            ->toThrow(\Componenta\VarExport\Exception\ExportException::class, 'runtime user-defined constant');
+    } finally {
+        unlink($path);
+    }
+});
