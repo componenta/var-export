@@ -27,6 +27,7 @@ function runMutationSuite(string $junit, ?string $source = null, ?string $mutant
             '--bail',
             '--no-coverage',
             '--do-not-cache-result',
+            '--order-by=random',
             '--random-order-seed=314159',
             '--log-junit=' . $junit,
         ],

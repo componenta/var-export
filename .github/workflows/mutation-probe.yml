@@ -26,7 +26,7 @@ jobs:
           COMPONENTA_MUTATION_MANIFEST: ${{ runner.temp }}/probe-mutations.json
         run: |
           set +e
-          vendor/bin/pest --mutate --path=src --everything --min=90 --compact --id=9202acb4e19b293b --random-order-seed=1795974674
+          vendor/bin/pest --mutate --path=src --everything --min=90 --compact --id=9202acb4e19b293b --order-by=random --random-order-seed=1795974674
           pest_status=$?
           set -e
           echo "Pest exit: $pest_status"
