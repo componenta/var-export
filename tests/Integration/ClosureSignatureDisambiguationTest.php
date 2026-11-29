@@ -486,3 +486,71 @@ it('disambiguates same-line return signatures with lexical and explicit class ty
         unlink($path);
     }
 });
+
+it('distinguishes same-line closure signatures by observable class type order', function (
+    string $firstType,
+    string $secondType,
+    string $firstExpected,
+    string $secondExpected,
+    bool $returnType,
+): void {
+    $signature = static fn (string $type, int $marker): string => $returnType
+        ? 'static fn (\ArrayIterator $value): ' . $type . ' => $value'
+        : 'static fn (' . $type . ' $value): int => ' . $marker;
+    $path = createTemporaryPhpFile(
+        'componenta-ordered-types-',
+        '<?php declare(strict_types=1); return [' . $signature($firstType, 11)
+        . ', ' . $signature($secondType, 22) . '];',
+    );
+
+    try {
+        [$first, $second] = requireSignatureClosurePair($path);
+        $reflectedType = static function (Closure $closure) use ($returnType): string {
+            $reflection = new ReflectionFunction($closure);
+
+            return (string) ($returnType ? $reflection->getReturnType() : $reflection->getParameters()[0]->getType());
+        };
+        $value = new \ArrayIterator([42]);
+        expect($reflectedType($first))->toBe($firstExpected)
+            ->and($reflectedType($second))->toBe($secondExpected);
+
+        $exporter = VarExport::withDefaults();
+        $firstRestored = evaluateClosureExpression($exporter->export($first));
+        $secondRestored = evaluateClosureExpression($exporter->export($second));
+
+        expect($firstRestored($value))->toBe($returnType ? $value : 11)
+            ->and($secondRestored($value))->toBe($returnType ? $value : 22)
+            ->and($reflectedType($firstRestored))->toBe($firstExpected)
+            ->and($reflectedType($secondRestored))->toBe($secondExpected);
+    } finally {
+        unlink($path);
+    }
+})->with([
+    'union' => ['\Countable|\Iterator', '\Iterator|\Countable', 'Countable|Iterator', 'Iterator|Countable'],
+    'intersection' => ['\Countable&\Iterator', '\Iterator&\Countable', 'Countable&Iterator', 'Iterator&Countable'],
+    'mixed builtin union' => ['int|\Countable|\Iterator|null', '\Iterator|null|int|\Countable', 'Countable|Iterator|int|null', 'Iterator|Countable|int|null'],
+    'DNF union' => ['(\Countable&\Iterator)|\Stringable', '\Stringable|(\Countable&\Iterator)', '(Countable&Iterator)|Stringable', 'Stringable|(Countable&Iterator)'],
+    'iterable expansion' => ['iterable|\Countable', '\Countable|iterable', 'Traversable|Countable|array', 'Countable|Traversable|array'],
+])->with([false, true]);
+
+it('does not distinguish builtin union order when the runtime normalizes it', function (): void {
+    $path = createTemporaryPhpFile(
+        'componenta-normalized-builtin-types-',
+        '<?php declare(strict_types=1); return [static fn (int|string $value): int => 11,'
+        . ' static fn (string|int $value): int => 22];',
+    );
+
+    try {
+        [$first, $second] = requireSignatureClosurePair($path);
+        expect((string) (new ReflectionFunction($first))->getParameters()[0]->getType())->toBe('string|int')
+            ->and((string) (new ReflectionFunction($second))->getParameters()[0]->getType())->toBe('string|int')
+            ->and($first(7))->toBe(11)
+            ->and($second(7))->toBe(22);
+
+        $exporter = VarExport::withDefaults();
+        expect(fn (): string => $exporter->export($first))->toThrow(ExportException::class)
+            ->and(fn (): string => $exporter->export($second))->toThrow(ExportException::class);
+    } finally {
+        unlink($path);
+    }
+});

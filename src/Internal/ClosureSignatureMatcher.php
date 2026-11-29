@@ -283,7 +283,28 @@ final class ClosureSignatureMatcher
     /** @param list<string> $members */
     private static function typeSet(string $kind, array $members): string
     {
-        sort($members);
+        if ($kind === 'union') {
+            // Zend retains the relative order of class and intersection
+            // members, but normalizes the order of builtin union members.
+            // Preserve the observable distinction without confusing
+            // equivalent builtin orderings or nullable shorthand.
+            $classMembers = [];
+            $builtinMembers = [];
+            foreach ($members as $member) {
+                if (in_array($member, [
+                    'array', 'bool', 'callable', 'false', 'float', 'int',
+                    'iterable', 'mixed', 'never', 'null', 'object', 'static',
+                    'string', 'true', 'void',
+                ], true)) {
+                    $builtinMembers[] = $member;
+                } else {
+                    $classMembers[] = $member;
+                }
+            }
+
+            sort($builtinMembers);
+            $members = [...$classMembers, ...$builtinMembers];
+        }
 
         return sprintf('%s(%s)', $kind, implode(',', $members));
     }
