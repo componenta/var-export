@@ -17,7 +17,6 @@ use PhpParser\NodeTraverser;
 use PhpParser\NodeVisitor\CloningVisitor;
 use PhpParser\NodeVisitor\NameResolver;
 use PhpParser\NodeVisitor\ParentConnectingVisitor;
-use PhpParser\ParserFactory;
 use ReflectionFunction;
 use Throwable;
 
@@ -140,7 +139,7 @@ final class ClosureSourceResolver
         }
 
         try {
-            $parser = (new ParserFactory())->createForHostVersion();
+            $parser = ClosureParser::create();
             $statements = ParserLiteralDecoder::parse($parser, $source);
         } catch (Throwable $error) {
             throw new ExportException(

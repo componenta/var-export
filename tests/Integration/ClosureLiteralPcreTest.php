@@ -5,6 +5,7 @@ declare(strict_types=1);
 namespace Componenta\VarExport\Tests\Integration;
 
 use Componenta\VarExport\Exception\ExportException;
+use Componenta\VarExport\Tests\Fixture\InterpolationOffsetProbe;
 use Componenta\VarExport\VarExport;
 use LogicException;
 use ReflectionFunction;
@@ -285,6 +286,75 @@ SOURCE;
 
         expect($diagnostics)->toBe([[E_USER_NOTICE, 'caller handler after failed parse']])
             ->and($restored())->toBe(42);
+    } finally {
+        unlink($path);
+    }
+});
+
+
+it('preserves native simple interpolation offset types for ArrayAccess regardless of PCRE settings', function (
+    int $limit,
+    bool $warm,
+): void {
+    $max = (string) PHP_INT_MAX;
+    $min = (string) PHP_INT_MIN;
+    $overflow = substr($min, 1);
+    $source = '<?php declare(strict_types=1); return static fn (\ArrayAccess $value): string => '
+        . '"$value[1]|$value[0]|$value[-1]|$value[-0]|$value[01]|$value[-01]'
+        . '|$value[0x10]|$value[0b11]|$value[1_000]|$value[' . $max . ']|$value[' . $min
+        . ']|$value[' . $overflow . ']";';
+    $path = createTemporaryPhpFile('componenta-interpolation-offset-types-', $source);
+
+    try {
+        $original = requireClosureFile($path);
+        $nativeProbe = new InterpolationOffsetProbe();
+        $nativeResult = $original($nativeProbe);
+        $expected = [1, 0, -1, '-0', '01', '-01', '0x10', '0b11', '1_000', PHP_INT_MAX, $min, $overflow];
+        expect($nativeProbe->offsets)->toBe($expected);
+
+        $exporter = VarExport::withDefaults();
+        if ($warm) {
+            $exporter->export($original);
+        }
+
+        $previous = ini_set('pcre.backtrack_limit', (string) $limit);
+        try {
+            $expression = $exporter->export($original);
+            $configuredLimit = ini_get('pcre.backtrack_limit');
+        } finally {
+            if ($previous !== false) {
+                ini_set('pcre.backtrack_limit', $previous);
+            }
+        }
+
+        $probe = new InterpolationOffsetProbe();
+        $restored = evaluateClosureExpression($expression);
+
+        expect($restored($probe))->toBe($nativeResult)
+            ->and($probe->offsets)->toBe($expected)
+            ->and($configuredLimit)->toBe((string) $limit);
+    } finally {
+        unlink($path);
+    }
+})->with([0, 1, 1000000])->with([false, true]);
+
+it('does not reinterpret explicit quoted or arithmetic indexes inside braced interpolation', function (): void {
+    $min = (string) PHP_INT_MIN;
+    $source = '<?php declare(strict_types=1); return static fn (\ArrayAccess $value): string => '
+        . '"{$value["1"]}|{$value[1]}|{$value[' . (PHP_INT_MIN + 1) . ' - 1]}|{$value["' . $min . '"]}";';
+    $path = createTemporaryPhpFile('componenta-braced-offset-types-', $source);
+
+    try {
+        $original = requireClosureFile($path);
+        $nativeProbe = new InterpolationOffsetProbe();
+        $nativeResult = $original($nativeProbe);
+
+        $probe = new InterpolationOffsetProbe();
+        $restored = evaluateClosureExpression(VarExport::withDefaults()->export($original));
+
+        expect($nativeProbe->offsets)->toBe(['1', 1, PHP_INT_MIN, $min])
+            ->and($restored($probe))->toBe($nativeResult)
+            ->and($probe->offsets)->toBe($nativeProbe->offsets);
     } finally {
         unlink($path);
     }
