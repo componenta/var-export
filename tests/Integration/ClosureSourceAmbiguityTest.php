@@ -6,6 +6,7 @@ namespace Componenta\VarExport\Tests\Integration;
 
 use Closure;
 use Componenta\VarExport\Exception\ExportException;
+use Componenta\VarExport\Tests\Fixture\ClosureMarker;
 use Componenta\VarExport\Tests\Fixture\ClosurePayloadAttribute;
 use Componenta\VarExport\VarExport;
 
@@ -84,6 +85,29 @@ it('rules out a direct object attribute argument without evaluating it', functio
         'componenta-distinct-attribute-',
         '<?php declare(strict_types=1); return [#[' . $attribute . '(new \stdClass())] static fn (): int => 11, '
         . '#[' . $attribute . '(2)] static fn (): int => 22];',
+    );
+
+    try {
+        $closures = require $path;
+        if (!is_array($closures) || !($closures[1] ?? null) instanceof Closure) {
+            throw new \LogicException('Expected the second closure.');
+        }
+
+        $restored = evaluateClosureExpression(VarExport::withDefaults()->export($closures[1]));
+        expect($restored())->toBe(22);
+    } finally {
+        unlink($path);
+    }
+});
+
+it('rules out an unverifiable candidate when a later attribute differs', function (): void {
+    $payload = '\\' . ClosurePayloadAttribute::class;
+    $marker = '\\' . ClosureMarker::class;
+    $path = createTemporaryPhpFile(
+        'componenta-independent-attributes-',
+        '<?php declare(strict_types=1); return ['
+        . '#[' . $payload . '(1 + 1)] #[' . $marker . '("first")] static fn (): int => 11, '
+        . '#[' . $payload . '(2)] #[' . $marker . '("second")] static fn (): int => 22];',
     );
 
     try {

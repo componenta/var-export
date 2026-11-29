@@ -343,6 +343,7 @@ final class ClosureMetadataMatcher
             return false;
         }
 
+        $deferredError = null;
         foreach ($nodeAttributes as $index => $nodeAttribute) {
             $reflectionAttribute = $reflectionAttributes[$index];
             if (
@@ -352,35 +353,71 @@ final class ClosureMetadataMatcher
                 return false;
             }
 
-            $runtimeSyntax = self::reflectionAttributeArgumentSyntax($reflectionAttribute);
-            if ($runtimeSyntax === null) {
-                throw ExportException::nonPortableClosure(
-                    sprintf('attribute arguments for "%s" cannot be verified safely', $reflectionAttribute->getName()),
-                    $reflection->getFileName() ?: null,
-                    $reflection->getStartLine() ?: null,
-                );
-            }
-
-            if (count($nodeAttribute->args) !== count($runtimeSyntax)) {
-                return false;
-            }
-
-            if ($nodeAttribute->args === []) {
-                continue;
-            }
-
-            foreach ($nodeAttribute->args as $argumentIndex => $argument) {
-                if ($argument->value instanceof New_
-                    && !self::reflectionExpressionMayExecute($runtimeSyntax[$argumentIndex])
-                ) {
+            try {
+                if (!$this->attributeMatches($nodeAttribute, $reflectionAttribute, $reflection)) {
                     return false;
                 }
+            } catch (ExportException $error) {
+                $deferredError ??= $error;
             }
+        }
 
-            if (array_any($runtimeSyntax, self::reflectionExpressionMayExecute(...))) {
+        if ($deferredError !== null) {
+            throw $deferredError;
+        }
+
+        return true;
+    }
+
+    /** @param ReflectionAttribute<object> $reflectionAttribute */
+    private function attributeMatches(
+        Node\Attribute $nodeAttribute,
+        ReflectionAttribute $reflectionAttribute,
+        ReflectionFunction $reflection,
+    ): bool {
+        $runtimeSyntax = self::reflectionAttributeArgumentSyntax($reflectionAttribute);
+        if ($runtimeSyntax === null) {
+            throw ExportException::nonPortableClosure(
+                sprintf('attribute arguments for "%s" cannot be verified safely', $reflectionAttribute->getName()),
+                $reflection->getFileName() ?: null,
+                $reflection->getStartLine() ?: null,
+            );
+        }
+
+        if (count($nodeAttribute->args) !== count($runtimeSyntax)) {
+            return false;
+        }
+
+        if ($nodeAttribute->args === []) {
+            return true;
+        }
+
+        foreach ($nodeAttribute->args as $argumentIndex => $argument) {
+            if ($argument->value instanceof New_
+                && !self::reflectionExpressionMayExecute($runtimeSyntax[$argumentIndex])
+            ) {
+                return false;
+            }
+        }
+
+        if (array_any($runtimeSyntax, self::reflectionExpressionMayExecute(...))) {
+            throw ExportException::nonPortableClosure(
+                sprintf(
+                    'attribute arguments for "%s" cannot be verified without executing user code',
+                    $reflectionAttribute->getName(),
+                ),
+                $reflection->getFileName() ?: null,
+                $reflection->getStartLine() ?: null,
+            );
+        }
+
+        $sourceArguments = [];
+        foreach ($nodeAttribute->args as $argumentIndex => $argument) {
+            $source = $this->sourceDefaultValue($argument->value);
+            if (!$source['verifiable']) {
                 throw ExportException::nonPortableClosure(
                     sprintf(
-                        'attribute arguments for "%s" cannot be verified without executing user code',
+                        'attribute arguments for "%s" cannot be verified safely',
                         $reflectionAttribute->getName(),
                     ),
                     $reflection->getFileName() ?: null,
@@ -388,38 +425,23 @@ final class ClosureMetadataMatcher
                 );
             }
 
-            $sourceArguments = [];
-            foreach ($nodeAttribute->args as $argumentIndex => $argument) {
-                $source = $this->sourceDefaultValue($argument->value);
-                if (!$source['verifiable']) {
-                    throw ExportException::nonPortableClosure(
-                        sprintf(
-                            'attribute arguments for "%s" cannot be verified safely',
-                            $reflectionAttribute->getName(),
-                        ),
-                        $reflection->getFileName() ?: null,
-                        $reflection->getStartLine() ?: null,
-                    );
-                }
+            $sourceArguments[$argument->name?->toString() ?? $argumentIndex] = $source['value'];
+        }
 
-                $sourceArguments[$argument->name?->toString() ?? $argumentIndex] = $source['value'];
-            }
+        try {
+            $runtimeArguments = $reflectionAttribute->getArguments();
+        } catch (\Error $error) {
+            throw new ExportException(
+                sprintf('Cannot verify runtime arguments for attribute "%s".', $reflectionAttribute->getName()),
+                ['attribute' => $reflectionAttribute->getName()],
+                $reflection->getFileName() ?: null,
+                $reflection->getStartLine() ?: null,
+                $error,
+            );
+        }
 
-            try {
-                $runtimeArguments = $reflectionAttribute->getArguments();
-            } catch (\Error $error) {
-                throw new ExportException(
-                    sprintf('Cannot verify runtime arguments for attribute "%s".', $reflectionAttribute->getName()),
-                    ['attribute' => $reflectionAttribute->getName()],
-                    $reflection->getFileName() ?: null,
-                    $reflection->getStartLine() ?: null,
-                    $error,
-                );
-            }
-
-            if (!self::sameValue($sourceArguments, $runtimeArguments)) {
-                return false;
-            }
+        if (!self::sameValue($sourceArguments, $runtimeArguments)) {
+            return false;
         }
 
         return true;
