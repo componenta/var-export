@@ -269,10 +269,11 @@ it('isolates non-static closures from the object evaluating the expression', fun
 it('preserves subsequent object binding of a non-static closure loaded from an object context', function (
     Closure $original,
     object $instance,
-    ?string $scope,
+    bool $namedScope,
 ): void {
     $expression = VarExport::withDefaults()->export($original);
     $restored = new ObjectContextExpressionEvaluator()->evaluateClosure($expression);
+    $scope = $namedScope ? $instance::class : null;
     $nativeBound = $original->bindTo($instance, $scope);
     $restoredBound = $restored->bindTo($instance, $scope);
 
@@ -289,8 +290,8 @@ it('preserves subsequent object binding of a non-static closure loaded from an o
         ->and($restoredReflection->getClosureCalledClass()?->getName())->toBe($nativeReflection->getClosureCalledClass()?->getName())
         ->and($restoredBound(41))->toBe($nativeBound(41));
 })->with([
-    'unscoped' => [nonStaticUnboundClosure(), new \stdClass(), null],
-    'named scope' => [ScopedClosureFactory::makeNonStatic(), new ScopedClosureFactory(), ScopedClosureFactory::class],
+    'unscoped' => [nonStaticUnboundClosure(), new \stdClass(), false],
+    'named scope' => [ScopedClosureFactory::makeNonStatic(), new ScopedClosureFactory(), true],
 ]);
 
 it('rejects a closure whose late-static called scope differs from its lexical scope', function (): void {
