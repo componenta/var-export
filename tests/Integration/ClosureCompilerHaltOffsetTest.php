@@ -37,6 +37,10 @@ it('rejects direct access to the compiler halt offset tied to the provider file'
     'qualified constant function' => ['namespace ComponentaHaltOffset; ', '\constant("__COMPILER_HALT_OFFSET__")'],
     'aliased constant function' => ['namespace ComponentaHaltOffset; use function constant as readConstant; ', 'readConstant("__COMPILER_HALT_OFFSET__")'],
     'named argument' => ['', 'constant(name: "__COMPILER_HALT_OFFSET__")'],
+    'concatenated literal' => ['', 'constant("__COMPILER" . "_HALT_OFFSET__")'],
+    'nested concatenation' => ['', 'constant("__" . ("COMPILER_" . "HALT_OFFSET") . "__")'],
+    'concatenated alias' => ['namespace ComponentaHaltConcat; use function constant as readConstant; ', 'readConstant("__COMPILER_HALT_" . "OFFSET__")'],
+    'concatenated named argument' => ['', 'constant(name: "__COMPILER" . "_HALT_OFFSET__")'],
 ]);
 
 it('does not reject a portable closure merely because its provider contains a compiler halt directive', function (): void {
@@ -75,6 +79,9 @@ it('rejects literal defined lookups of the compiler halt offset in the source fi
     'mixed-case defined function' => ['', 'DeFiNeD("\\\\__COMPILER_HALT_OFFSET__")'],
     'alias' => ['namespace ComponentaHaltDefined; use function defined as hasConstant; ', 'hasConstant("\\\\__COMPILER_HALT_OFFSET__")'],
     'named argument' => ['', 'defined(constant_name: "\\\\__COMPILER_HALT_OFFSET__")'],
+    'concatenated literal' => ['', 'defined("\\\\" . "__COMPILER" . "_HALT_OFFSET__")'],
+    'concatenated alias' => ['namespace ComponentaHaltDefinedConcat; use function defined as hasConstant; ', 'hasConstant("\\\\__COMPILER_" . "HALT_OFFSET__")'],
+    'concatenated named argument' => ['', 'defined(constant_name: "\\\\__COMPILER_HALT_" . "OFFSET__")'],
 ]);
 
 it('preserves ordinary literal constant existence checks', function (): void {
@@ -90,3 +97,29 @@ it('preserves ordinary literal constant existence checks', function (): void {
         unlink($path);
     }
 });
+
+
+it('preserves ordinary constant lookups with literal concatenation and runtime-supplied names', function (
+    string $body,
+    array $arguments,
+): void {
+    $path = createTemporaryPhpFile(
+        'componenta-portable-constant-name-',
+        '<?php declare(strict_types=1); return static fn (string $name): int => ' . $body . ';',
+    );
+
+    try {
+        $original = requireClosureFile($path);
+        $restored = evaluateClosureExpression(VarExport::withDefaults()->export($original));
+
+        expect($restored(...$arguments))->toBe(PHP_VERSION_ID)
+            ->and($restored(...$arguments))->toBe($original(...$arguments));
+    } finally {
+        unlink($path);
+    }
+})->with([
+    'literal concatenation' => ['constant("PHP_" . "VERSION_ID")', ['unused']],
+    'runtime name' => ['constant($name)', ['PHP_VERSION_ID']],
+    'runtime suffix' => ['constant("PHP_" . $name)', ['VERSION_ID']],
+    'runtime prefix' => ['constant($name . "_VERSION_ID")', ['PHP']],
+]);

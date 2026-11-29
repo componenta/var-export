@@ -28,6 +28,7 @@ it('converts metadata diagnostics to exceptions and never calls the surrounding 
         } catch (ErrorException $error) {
             expect($error->getMessage())->toBe($message)
                 ->and($error->getSeverity())->toBe($severity)
+                ->and($error->getCode())->toBe(0)
                 ->and($error->getFile())->toBe(__FILE__)
                 ->and($diagnostics)->toBe([]);
         }

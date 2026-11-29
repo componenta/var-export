@@ -6,6 +6,7 @@ namespace Componenta\VarExport\Internal;
 
 use Componenta\VarExport\Exception\ExportException;
 use PhpParser\Node;
+use PhpParser\Node\Expr\BinaryOp\Concat;
 use PhpParser\Node\Expr\ConstFetch;
 use PhpParser\Node\Expr\Eval_;
 use PhpParser\Node\Expr\FuncCall;
@@ -73,10 +74,10 @@ final class ClosurePortabilityAnalyzer extends NodeVisitorAbstract
             $node->name = $this->resolveFunction($node->name, $node);
             if (in_array(strtolower($node->name->toString()), ['constant', 'defined'], true)) {
                 $argument = $node->args[0] ?? null;
-                if ($argument instanceof Node\Arg
-                    && $argument->value instanceof String_
-                    && ltrim($argument->value->value, '\\') === '__COMPILER_HALT_OFFSET__'
-                ) {
+                $constantName = $argument instanceof Node\Arg
+                    ? self::literalString($argument->value)
+                    : null;
+                if ($constantName !== null && ltrim($constantName, '\\') === '__COMPILER_HALT_OFFSET__') {
                     throw $this->failure('__COMPILER_HALT_OFFSET__ is source-context dependent', $node);
                 }
             }
@@ -87,6 +88,27 @@ final class ClosurePortabilityAnalyzer extends NodeVisitorAbstract
         }
 
         return null;
+    }
+
+    /**
+     * Recognize literal concatenation without evaluating arbitrary code or
+     * resolving constants. A source-dependent constant remains nonportable
+     * even when its name is assembled from string literals.
+     */
+    private static function literalString(Node\Expr $expression): ?string
+    {
+        if ($expression instanceof String_) {
+            return $expression->value;
+        }
+
+        if (!$expression instanceof Concat) {
+            return null;
+        }
+
+        $left = self::literalString($expression->left);
+        $right = self::literalString($expression->right);
+
+        return $left !== null && $right !== null ? $left . $right : null;
     }
 
     private function resolveFunction(Name $name, Node $node): FullyQualified

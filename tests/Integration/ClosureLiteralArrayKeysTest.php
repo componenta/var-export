@@ -34,7 +34,15 @@ it('preserves losslessly normalized array keys in parameter defaults and attribu
 
     try {
         $original = requireClosureFile($path);
-        $restored = evaluateClosureExpression(VarExport::withDefaults()->export($original));
+        $beforeExport = $deprecations;
+        $expression = VarExport::withDefaults()->export($original);
+
+        // Internal verification must not emit even the known native null-key
+        // deprecation. Invocation and reflection of the generated closure
+        // below should still have PHP's original diagnostic behavior.
+        expect($deprecations)->toBe($beforeExport);
+
+        $restored = evaluateClosureExpression($expression);
         $reflection = new ReflectionFunction($restored);
 
         expect($restored())->toBe($expected)
