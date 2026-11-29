@@ -62,8 +62,8 @@ it('rules out a same-line candidate by independent capture metadata before check
     $path = createTemporaryPhpFile(
         'componenta-distinct-captures-',
         '<?php declare(strict_types=1); $captured = 10; return ['
-        . 'static fn ($value = 1 + 1): int => $captured + $value, '
-        . 'static fn ($value = 2): int => $value];',
+        . 'static fn ($value = 1 + 1): int => $value, '
+        . 'static fn ($value = 2): int => $captured + $value];',
     );
 
     try {
@@ -73,7 +73,7 @@ it('rules out a same-line candidate by independent capture metadata before check
         }
 
         $restored = evaluateClosureExpression(VarExport::withDefaults()->export($closures[1]));
-        expect($restored())->toBe(2);
+        expect($restored())->toBe(12);
     } finally {
         unlink($path);
     }
@@ -118,6 +118,46 @@ it('rules out an unverifiable candidate when a later attribute differs', functio
 
         $restored = evaluateClosureExpression(VarExport::withDefaults()->export($closures[1]));
         expect($restored())->toBe(22);
+    } finally {
+        unlink($path);
+    }
+});
+
+it('rejects same-line arrows when a missing required capture cannot identify the original body', function (): void {
+    $path = createTemporaryPhpFile(
+        'componenta-ambiguous-missing-capture-',
+        '<?php declare(strict_types=1); return [static fn () => $missing, static fn () => 42];',
+    );
+
+    try {
+        $closures = require $path;
+        if (!is_array($closures) || !($closures[0] ?? null) instanceof Closure || !($closures[1] ?? null) instanceof Closure) {
+            throw new \LogicException('Expected two closures.');
+        }
+
+        $exporter = VarExport::withDefaults();
+        expect((new \ReflectionFunction($closures[0]))->getClosureUsedVariables())->toBe([])
+            ->and((new \ReflectionFunction($closures[1]))->getClosureUsedVariables())->toBe([])
+            ->and(fn (): string => $exporter->export($closures[0]))->toThrow(ExportException::class, 'ambiguous')
+            ->and(fn (): string => $exporter->export($closures[1]))->toThrow(ExportException::class, 'ambiguous');
+    } finally {
+        unlink($path);
+    }
+});
+
+it('can disambiguate an uncertain arrow capture by a different parameter default', function (): void {
+    $path = createTemporaryPhpFile(
+        'componenta-missing-capture-distinct-default-',
+        '<?php declare(strict_types=1); return [static fn ($value = 1) => $missing, static fn ($value = 2) => $value];',
+    );
+
+    try {
+        $closures = require $path;
+        if (!is_array($closures) || !($closures[1] ?? null) instanceof Closure) {
+            throw new \LogicException('Expected the second closure.');
+        }
+
+        expect(evaluateClosureExpression(VarExport::withDefaults()->export($closures[1]))())->toBe(2);
     } finally {
         unlink($path);
     }

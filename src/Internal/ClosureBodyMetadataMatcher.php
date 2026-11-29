@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 namespace Componenta\VarExport\Internal;
 
+use Componenta\VarExport\Exception\ExportException;
 use PhpParser\Node;
 use PhpParser\Node\Expr\Array_;
 use PhpParser\Node\Expr\ArrayDimFetch;
@@ -48,8 +49,23 @@ final class ClosureBodyMetadataMatcher
             $required = self::arrowCaptureNames($node);
             $possible = self::arrowCaptureNames($node, includeOptional: true);
 
-            return array_diff($required, $runtimeNames) === []
-                && array_diff($runtimeNames, $possible) === [];
+            if (array_diff($runtimeNames, $possible) !== []) {
+                return false;
+            }
+
+            // PHP does not capture an undefined variable, even if the arrow
+            // reads it unconditionally. Missing required names are uncertain,
+            // not proof that this is a different source expression.
+            if (array_diff($required, $runtimeNames) !== []) {
+                throw new ExportException(
+                    'Closure source no longer matches verifiable runtime capture metadata.',
+                    ['reason' => 'missing required arrow captures'],
+                    $reflection->getFileName() ?: null,
+                    $reflection->getStartLine() ?: null,
+                );
+            }
+
+            return true;
         }
 
         $sourceNames = [];

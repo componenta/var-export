@@ -20,7 +20,6 @@ final class ClosureMetadataMatcher
         if (
             !ClosureSourceOwnerMatcher::matches($node, $reflection)
             || !ClosureSignatureMatcher::matchesShape($node, $reflection, $parameters)
-            || !ClosureBodyMetadataMatcher::matches($node, $reflection)
         ) {
             return false;
         }
@@ -29,6 +28,14 @@ final class ClosureMetadataMatcher
         // A known mismatch rules this candidate out; an unverifiable but
         // otherwise matching candidate must remain a possible source.
         $deferredError = null;
+        try {
+            if (!ClosureBodyMetadataMatcher::matches($node, $reflection)) {
+                return false;
+            }
+        } catch (ExportException $error) {
+            $deferredError = $error;
+        }
+
         foreach ($parameters as $index => $parameter) {
             try {
                 if (!ClosureSignatureMatcher::matchesDefault($node->params[$index]->default, $parameter, $reflection)) {
