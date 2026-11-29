@@ -164,3 +164,96 @@ it('compares explicit capture sets independently of the order in which they were
         unlink($path);
     }
 });
+
+it('preserves Zend capture metadata across nested arrow parameter shadowing', function (
+    string $setup,
+    string $expression,
+    array $expectedCaptures,
+    array $calls,
+    int $expected,
+): void {
+    $path = createTemporaryPhpFile(
+        'componenta-nested-shadow-',
+        '<?php declare(strict_types=1); ' . $setup . ' return ' . $expression . ';',
+    );
+
+    try {
+        $original = requireClosureFile($path);
+        $reflection = new ReflectionFunction($original);
+
+        // Establish the runtime behavior independently of the exporter.
+        expect($reflection->getClosureUsedVariables())->toBe($expectedCaptures);
+
+        $restored = evaluateClosureExpression(VarExport::withDefaults()->export($original));
+        expect((new ReflectionFunction($restored))->getClosureUsedVariables())->toBe($expectedCaptures);
+
+        $actual = $restored;
+        $native = $original;
+        foreach ($calls as $arguments) {
+            if (!$actual instanceof Closure || !$native instanceof Closure) {
+                throw new LogicException('Expected the next nested closure.');
+            }
+
+            expect((new ReflectionFunction($actual))->getClosureUsedVariables())
+                ->toBe((new ReflectionFunction($native))->getClosureUsedVariables());
+
+            $actual = $actual(...$arguments);
+            $native = $native(...$arguments);
+        }
+
+        expect($native)->toBe($expected)
+            ->and($actual)->toBe($expected);
+    } finally {
+        unlink($path);
+    }
+})->with([
+    'existing shadowed variable' => [
+        '$shadow = 19;',
+        'static fn (): \Closure => static fn (int $shadow): int => $shadow + 1',
+        ['shadow' => 19],
+        [[], [7]],
+        8,
+    ],
+    'absent shadowed variable' => [
+        '',
+        'static fn (): \Closure => static fn (int $shadow): int => $shadow + 1',
+        [],
+        [[], [7]],
+        8,
+    ],
+    'shadowed parameter and independent capture' => [
+        '$shadow = 19; $captured = 40;',
+        'static fn (): \Closure => static fn (int $shadow): int => $shadow + $captured',
+        ['shadow' => 19, 'captured' => 40],
+        [[], [2]],
+        42,
+    ],
+    'deeply nested parameter shadowing' => [
+        '$shadow = 19; $captured = 40;',
+        'static fn (): \Closure => static fn (int $shadow): \Closure => static fn (int $shadow): int => $shadow + $captured',
+        ['shadow' => 19, 'captured' => 40],
+        [[], [10], [2]],
+        42,
+    ],
+    'outer parameter is not a capture' => [
+        '$shadow = 19;',
+        'static fn (int $shadow): \Closure => static fn (int $shadow): int => $shadow + 1',
+        [],
+        [[10], [7]],
+        8,
+    ],
+    'unused inner parameter is not a capture' => [
+        '$shadow = 19;',
+        'static fn (): \Closure => static fn (int $shadow): int => 42',
+        [],
+        [[], [7]],
+        42,
+    ],
+    'ordinary closure parameter is not an outer capture' => [
+        '$shadow = 19;',
+        'static fn (): \Closure => static function (int $shadow): int { return $shadow + 1; }',
+        [],
+        [[], [7]],
+        8,
+    ],
+]);
