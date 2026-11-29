@@ -100,6 +100,7 @@ it('checks every compiler directive in a combined declaration', function (string
 })->with([
     'strict first' => ['declare(strict_types=1, ticks=1);'],
     'ticks first' => ['declare(ticks=1, strict_types=1);'],
+    'ticks enabled after reset' => ['declare(strict_types=1, ticks=0, ticks=1);'],
 ]);
 
 it('accepts a combined strict declaration with ticks disabled and preserves invocation behavior', function (string $value): void {
@@ -146,6 +147,7 @@ it('preserves tick-free closures when external tick directives do not affect the
     'later semicolon declaration' => ['return {closure}; declare(ticks=1);'],
     'earlier unrelated scoped declaration' => ['declare(ticks=1) { $unused = 1; } return {closure};'],
     'reset before declaration' => ['declare(ticks=1); declare(ticks=0); return {closure};'],
+    'reset within combined declaration' => ['declare(ticks=1, ticks=0); return {closure};'],
     'reset inside scoped declaration' => ['declare(ticks=1) { declare(ticks=0); return {closure}; }'],
     'nested declaration scoped to previous block' => ['declare(ticks=0) { declare(ticks=1); $unused = 1; } return {closure};'],
 ]);
@@ -175,6 +177,40 @@ it('rejects a closure affected by an enclosing scoped tick declaration', functio
         }
 
         expect($caught->context)->toBe(['reason' => 'declare(ticks) cannot be preserved outside the closure expression'])
+            ->and($caught->getFile())->toBe($path)
+            ->and($caught->getLine())->toBe(3);
+    } finally {
+        unlink($path);
+    }
+});
+
+it('reports the original source position of an unsupported external compiler directive', function (): void {
+    $source = "<?php\ndeclare(strict_types=1);\n\nreturn static fn (): int => 42;";
+    $path = createTemporaryPhpFile('componenta-unsupported-directive-', $source);
+
+    try {
+        $closure = requireClosureFile($path);
+        expect($closure())->toBe(42);
+
+        // Keep the runtime closure's source location intact while changing
+        // the provider. The exporter must not silently discard the directive.
+        $changed = str_replace("\n\n", "\ndeclare(encoding='UTF-8');\n", $source);
+        if (file_put_contents($path, $changed) === false) {
+            throw new LogicException('Cannot update the closure provider.');
+        }
+
+        $caught = null;
+        try {
+            VarExport::withDefaults()->export($closure);
+        } catch (ExportException $error) {
+            $caught = $error;
+        }
+
+        if (!$caught instanceof ExportException) {
+            throw new LogicException('Expected an unsupported compiler directive to be rejected.');
+        }
+
+        expect($caught->context)->toBe(['reason' => 'declare(encoding) cannot be preserved outside the closure expression'])
             ->and($caught->getFile())->toBe($path)
             ->and($caught->getLine())->toBe(3);
     } finally {

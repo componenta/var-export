@@ -31,6 +31,8 @@ it('restores a named closure scope or reports that it is unavailable in a fresh 
         $setup = match ($environment) {
             'available' => 'require ' . var_export($provider, true) . ';',
             'internal' => 'class_alias(\DateTime::class, ' . var_export($class, true) . ');',
+            'missing' => '$autoloadCalls = 0; spl_autoload_register(static function (string $name) use (&$autoloadCalls): void { '
+                . 'if ($name === ' . var_export($class, true) . ') { ++$autoloadCalls; } });',
             default => '',
         };
         $runner = createTemporaryPhpFile(
@@ -42,7 +44,8 @@ it('restores a named closure scope or reports that it is unavailable in a fresh 
             . $setup . ' try { $closure = require ' . var_export($artifact, true)
             . '; if (!$closure instanceof \Closure) { throw new \LogicException("Expected a closure."); } '
             . 'echo $closure(); } catch (\Componenta\VarExport\Exception\ExportException $error) { '
-            . 'echo str_contains($error->getMessage(), "Cannot restore closure class scope") ? "rejected" : "unexpected"; }',
+            . 'echo str_contains($error->getMessage(), "Cannot restore closure class scope") ? "rejected" : "unexpected"; }'
+            . ($environment === 'missing' ? ' echo ":", $autoloadCalls;' : ''),
         );
 
         $process = proc_open([PHP_BINARY, $runner], [1 => ['pipe', 'w'], 2 => ['pipe', 'w']], $pipes);
@@ -73,6 +76,6 @@ it('restores a named closure scope or reports that it is unavailable in a fresh 
     }
 })->with([
     'available user-defined scope' => ['available', '42'],
-    'unavailable scope' => ['missing', 'rejected'],
+    'unavailable scope is autoloaded only once' => ['missing', 'rejected:1'],
     'incompatible internal scope' => ['internal', 'rejected'],
 ]);
