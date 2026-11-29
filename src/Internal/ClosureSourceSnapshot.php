@@ -35,7 +35,8 @@ final readonly class ClosureSourceSnapshot
         foreach ($nodes as $node) {
             if ($node instanceof ClosureNode || $node instanceof ArrowFunction) {
                 $start = self::keywordLine($node, $tokens);
-                $byLocation[$node->getEndLine()][$start][] = $node;
+                $end = self::reflectionEndLine($node, $tokens);
+                $byLocation[$end][$start][] = $node;
             }
         }
 
@@ -82,5 +83,26 @@ final readonly class ClosureSourceSnapshot
         }
 
         throw new \LogicException('Unable to locate the closure keyword in the parsed source.');
+    }
+
+    /** @param array<int, Token> $tokens */
+    private static function reflectionEndLine(ClosureNode|ArrowFunction $node, array $tokens): int
+    {
+        if ($node instanceof ClosureNode) {
+            return $node->getEndLine();
+        }
+
+        // Zend reduces an arrow expression with a lookahead token already
+        // read. Reflection records that token's line, even if the delimiter
+        // is on a later line than the last token of the arrow's body.
+        $position = $node->getEndTokenPos() + 1;
+        while (isset($tokens[$position])) {
+            $token = $tokens[$position++];
+            if (!in_array($token->id, [T_WHITESPACE, T_COMMENT, T_DOC_COMMENT], true)) {
+                return $token->line;
+            }
+        }
+
+        return $node->getEndLine();
     }
 }

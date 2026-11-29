@@ -50,3 +50,26 @@ it('uses the function keyword line after multiline attributes and a static modif
     'block' => ['function (): int { return 42; };'],
     'arrow' => ['fn (): int => 42;'],
 ]);
+
+it('matches arrow functions when Zend records the following delimiter line', function (string $source): void {
+    $path = createTemporaryPhpFile('componenta-arrow-end-line-', '<?php declare(strict_types=1); ' . $source);
+
+    try {
+        $original = requireClosureFile($path);
+        $restored = evaluateClosureExpression(VarExport::withDefaults()->export($original));
+
+        expect($original())->toBe(42)
+            ->and($restored())->toBe(42);
+    } finally {
+        unlink($path);
+    }
+})->with([
+    'semicolon on next line' => ["return static fn (): int => 42\n;"],
+    'comments before semicolon' => ["return static fn (): int => 42 /* a\nb */\n// c\n;"],
+    'outer parentheses' => ["return (static fn (): int => 42\n)\n;"],
+    'parenthesized body' => ["return static fn (): int => (\n42\n)\n;"],
+    'array delimiter' => ["return [static fn (): int => 42\n][0];"],
+    'array comma' => ["return [static fn (): int => 42\n, null][0];"],
+    'PHP closing tag' => ["return static fn (): int => 42\n?>\n"],
+    'match body' => ["return static fn (): int => match (42) {\n42 => 42,\n}\n;"],
+]);
