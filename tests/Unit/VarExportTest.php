@@ -110,3 +110,22 @@ it('rejects an export attempted during awareness binding with a library exceptio
     expect(fn (): VarExport => new VarExport($aware))
         ->toThrow(ExportException::class, 'while exporters are being bound');
 });
+
+it('rejects a direct composite export during awareness binding even for an empty array', function (): void {
+    $aware = new class () implements \Componenta\VarExport\VarExportInterface, \Componenta\VarExport\VarExportAwareInterface {
+        public function withVarExport(VarExport $varExport): static
+        {
+            (new \Componenta\VarExport\ArrayExporter())->withVarExport($varExport)->export([]);
+
+            return clone $this;
+        }
+
+        public function export(mixed $var): ?string
+        {
+            return null;
+        }
+    };
+
+    expect(fn (): VarExport => new VarExport($aware))
+        ->toThrow(ExportException::class, 'while exporters are being bound');
+});
