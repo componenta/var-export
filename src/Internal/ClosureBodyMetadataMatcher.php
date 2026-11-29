@@ -43,7 +43,6 @@ final class ClosureBodyMetadataMatcher
     ): bool {
         $usedVariables = $reflection->getClosureUsedVariables();
         $runtimeNames = array_keys($usedVariables);
-        sort($runtimeNames);
 
         if ($node instanceof ArrowFunction) {
             $required = self::arrowCaptureNames($node);
@@ -86,8 +85,8 @@ final class ClosureBodyMetadataMatcher
             $sourceNames[] = $name;
         }
 
-        sort($sourceNames);
-
+        // Explicit use lists have a stable observable order in Reflection.
+        // Do not collapse distinct same-line closure candidates into a set.
         return $sourceNames === $runtimeNames;
     }
 

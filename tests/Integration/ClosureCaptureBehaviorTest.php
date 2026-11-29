@@ -165,7 +165,7 @@ it('rejects stale arrow source that introduces an unverifiable required read', f
     'nested block capture' => ['static function () use ($missing) { return $missing; }'],
 ]);
 
-it('compares explicit capture sets independently of the order in which they were declared', function (): void {
+it('preserves explicit capture order and rejects changed capture metadata', function (): void {
     $source = '<?php declare(strict_types=1); $a = 1; $b = 2; return static function () use ($b, $a): array { return [$a, $b]; };';
     $path = createTemporaryPhpFile('componenta-capture-order-', $source);
     $exporter = VarExport::withDefaults();
@@ -173,7 +173,12 @@ it('compares explicit capture sets independently of the order in which they were
     try {
         $original = requireClosureFile($path);
         $restored = evaluateClosureExpression($exporter->export($original));
-        expect($restored())->toBe([1, 2]);
+        expect($restored())->toBe([1, 2])
+            ->and((new ReflectionFunction($original))->getClosureUsedVariables())->toBe(['b' => 2, 'a' => 1])
+            ->and((new ReflectionFunction($restored))->getClosureUsedVariables())->toBe(['b' => 2, 'a' => 1]);
+
+        overwriteFile($path, str_replace('use ($b, $a)', 'use ($a, $b)', $source));
+        expect(fn (): string => $exporter->export($original))->toThrow(ExportException::class, 'no longer matches');
 
         overwriteFile(
             $path,
@@ -281,3 +286,32 @@ it('preserves Zend capture metadata across nested arrow parameter shadowing', fu
         8,
     ],
 ]);
+
+it('disambiguates same-line closures by the order of explicit captures', function (): void {
+    $path = createTemporaryPhpFile(
+        'componenta-capture-order-candidates-',
+        '<?php declare(strict_types=1); $a = 11; $b = 22; return ['
+        . 'static function () use ($a, $b): array { return [$a, $b]; }, '
+        . 'static function () use ($b, $a): array { return [$b, $a]; }];',
+    );
+
+    try {
+        $closures = require $path;
+        if (!is_array($closures) || !($closures[0] ?? null) instanceof Closure || !($closures[1] ?? null) instanceof Closure) {
+            throw new LogicException('Expected two closures.');
+        }
+
+        $exporter = VarExport::withDefaults();
+        foreach ([['a' => 11, 'b' => 22], ['b' => 22, 'a' => 11]] as $index => $expected) {
+            $original = $closures[$index];
+            $restored = evaluateClosureExpression($exporter->export($original));
+
+            expect((new ReflectionFunction($original))->getClosureUsedVariables())->toBe($expected)
+                ->and((new ReflectionFunction($restored))->getClosureUsedVariables())->toBe($expected)
+                ->and($original())->toBe(array_values($expected))
+                ->and($restored())->toBe(array_values($expected));
+        }
+    } finally {
+        unlink($path);
+    }
+});
