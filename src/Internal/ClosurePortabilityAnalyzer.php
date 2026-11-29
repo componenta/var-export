@@ -6,7 +6,8 @@ namespace Componenta\VarExport\Internal;
 
 use Componenta\VarExport\Exception\ExportException;
 use PhpParser\Node;
-use PhpParser\Node\Expr\BinaryOp\Concat;
+use PhpParser\Node\Expr\ArrowFunction;
+use PhpParser\Node\Expr\Closure as ClosureNode;
 use PhpParser\Node\Expr\ConstFetch;
 use PhpParser\Node\Expr\Eval_;
 use PhpParser\Node\Expr\FuncCall;
@@ -15,7 +16,6 @@ use PhpParser\Node\Expr\Variable;
 use PhpParser\Node\Name;
 use PhpParser\Node\Name\FullyQualified;
 use PhpParser\Node\Scalar\MagicConst;
-use PhpParser\Node\Scalar\String_;
 use PhpParser\Node\Stmt\ClassLike;
 use PhpParser\Node\Stmt\Function_;
 use PhpParser\Node\Stmt\InlineHTML;
@@ -28,14 +28,23 @@ final class ClosurePortabilityAnalyzer extends NodeVisitorAbstract
     /** @var array<string, true>|null */
     private ?array $userConstants = null;
 
+    /** @var list<array<string, mixed>> */
+    private array $captureScopes = [];
+
+    /** @param array<string, mixed> $captures */
     public function __construct(
         private readonly string $filename,
         private readonly int $line,
+        private readonly array $captures = [],
     ) {
     }
 
     public function enterNode(Node $node): null
     {
+        if ($node instanceof ClosureNode || $node instanceof ArrowFunction) {
+            $this->enterClosure($node);
+        }
+
         if ($node instanceof InlineHTML) {
             throw $this->failure('PHP mode switches are not valid inside a standalone expression', $node);
         }
@@ -73,11 +82,8 @@ final class ClosurePortabilityAnalyzer extends NodeVisitorAbstract
         if ($node instanceof FuncCall && $node->name instanceof Name) {
             $node->name = $this->resolveFunction($node->name, $node);
             if (in_array(strtolower($node->name->toString()), ['constant', 'defined'], true)) {
-                $argument = $node->args[0] ?? null;
-                $constantName = $argument instanceof Node\Arg
-                    ? self::literalString($argument->value)
-                    : null;
-                if ($constantName !== null && ltrim($constantName, '\\') === '__COMPILER_HALT_OFFSET__') {
+                $captures = $this->captureScopes[array_key_last($this->captureScopes)] ?? [];
+                if (ClosureHaltOffsetLookup::matches($node, $captures)) {
                     throw $this->failure('__COMPILER_HALT_OFFSET__ is source-context dependent', $node);
                 }
             }
@@ -90,25 +96,41 @@ final class ClosurePortabilityAnalyzer extends NodeVisitorAbstract
         return null;
     }
 
-    /**
-     * Recognize literal concatenation without evaluating arbitrary code or
-     * resolving constants. A source-dependent constant remains nonportable
-     * even when its name is assembled from string literals.
-     */
-    private static function literalString(Node\Expr $expression): ?string
+    public function leaveNode(Node $node): null
     {
-        if ($expression instanceof String_) {
-            return $expression->value;
+        if ($node instanceof ClosureNode || $node instanceof ArrowFunction) {
+            array_pop($this->captureScopes);
         }
 
-        if (!$expression instanceof Concat) {
-            return null;
+        return null;
+    }
+
+    private function enterClosure(ClosureNode|ArrowFunction $node): void
+    {
+        if ($this->captureScopes === []) {
+            $captures = $this->captures;
+        } else {
+            $captures = $this->captureScopes[array_key_last($this->captureScopes)];
+            if ($node instanceof ClosureNode) {
+                $names = [];
+                foreach ($node->uses as $use) {
+                    if (is_string($use->var->name)) {
+                        $names[$use->var->name] = true;
+                    }
+                }
+                $captures = array_intersect_key($captures, $names);
+            }
         }
 
-        $left = self::literalString($expression->left);
-        $right = self::literalString($expression->right);
+        // Parameters shadow outer captures. A captured value is only
+        // evidence of a potential nonportable name, never proof of safety.
+        foreach ($node->params as $parameter) {
+            if ($parameter->var instanceof Variable && is_string($parameter->var->name)) {
+                unset($captures[$parameter->var->name]);
+            }
+        }
 
-        return $left !== null && $right !== null ? $left . $right : null;
+        $this->captureScopes[] = $captures;
     }
 
     private function resolveFunction(Name $name, Node $node): FullyQualified

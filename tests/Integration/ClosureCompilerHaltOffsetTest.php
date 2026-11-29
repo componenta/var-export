@@ -123,3 +123,56 @@ it('preserves ordinary constant lookups with literal concatenation and runtime-s
     'runtime suffix' => ['constant("PHP_" . $name)', ['VERSION_ID']],
     'runtime prefix' => ['constant($name . "_VERSION_ID")', ['PHP']],
 ]);
+
+it('rejects halt-offset lookups hidden in a capture or unpacked argument', function (
+    string $setup,
+    string $body,
+    bool $defined,
+): void {
+    $header = '<?php declare(strict_types=1); ' . $setup . 'return ' . $body . '; __halt_compiler();';
+    $path = createTemporaryPhpFile('componenta-halt-capture-', $header . 'payload');
+
+    try {
+        $original = requireClosureFile($path);
+        expect($original())->toBe($defined ? true : strlen($header))
+            ->and(fn (): string => VarExport::withDefaults()->export($original))
+            ->toThrow(ExportException::class, '__COMPILER_HALT_OFFSET__');
+    } finally {
+        unlink($path);
+    }
+})->with([
+    'unpacked literal' => ['', 'static fn () => constant(...["__COMPILER_HALT_OFFSET__"])', false],
+    'unpacked named literal' => ['', 'static fn () => constant(...["name" => "__COMPILER_HALT_OFFSET__"])', false],
+    'unpacked concat' => ['', 'static fn () => constant(...["__COMPILER_" . "HALT_OFFSET__"])', false],
+    'arrow capture' => ['$name = "__COMPILER_HALT_OFFSET__"; ', 'static fn () => constant($name)', false],
+    'explicit capture' => ['$name = "__COMPILER_HALT_OFFSET__"; ', 'static function () use ($name) { return constant($name); }', false],
+    'captured prefix' => ['$prefix = "__COMPILER_"; ', 'static fn () => constant($prefix . "HALT_OFFSET__")', false],
+    'captured array' => ['$names = ["__COMPILER_HALT_OFFSET__"]; ', 'static fn () => constant(...$names)', false],
+    'captured array member' => ['$names = ["key" => "__COMPILER_HALT_OFFSET__"]; ', 'static fn () => constant($names["key"])', false],
+    'nested capture' => ['$name = "__COMPILER_HALT_OFFSET__"; ', 'static fn () => (static fn () => constant($name))()', false],
+    'defined unpack' => ['', 'static fn () => defined(...["\\\\__COMPILER_HALT_OFFSET__"])', true],
+    'defined captured name' => ['$name = "\\\\__COMPILER_HALT_OFFSET__"; ', 'static fn () => defined($name)', true],
+    'defined captured named unpack' => ['$names = ["constant_name" => "\\\\__COMPILER_HALT_OFFSET__"]; ', 'static fn () => defined(...$names)', true],
+]);
+
+it('preserves ordinary captured and unpacked constant names', function (string $setup, string $body): void {
+    $path = createTemporaryPhpFile(
+        'componenta-portable-capture-name-',
+        '<?php declare(strict_types=1); ' . $setup . 'return ' . $body . ';',
+    );
+
+    try {
+        $original = requireClosureFile($path);
+        $restored = evaluateClosureExpression(VarExport::withDefaults()->export($original));
+        expect($original())->toBe(PHP_VERSION_ID)
+            ->and($restored())->toBe($original());
+    } finally {
+        unlink($path);
+    }
+})->with([
+    'literal unpack' => ['', 'static fn () => constant(...["PHP_VERSION_ID"])'],
+    'capture' => ['$name = "PHP_VERSION_ID"; ', 'static fn () => constant($name)'],
+    'captured unpack' => ['$names = ["name" => "PHP_VERSION_ID"]; ', 'static fn () => constant(...$names)'],
+    'shadowed arrow parameter' => ['$name = "__COMPILER_HALT_OFFSET__"; ', 'static fn () => (static fn ($name) => constant($name))("PHP_VERSION_ID")'],
+    'shadowed closure parameter' => ['$name = "__COMPILER_HALT_OFFSET__"; ', 'static function () use ($name) { return (static function ($name) { return constant($name); })("PHP_VERSION_ID"); }'],
+]);

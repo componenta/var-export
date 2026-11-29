@@ -119,8 +119,10 @@ It rejects behavior that cannot be reproduced safely in a generated file, includ
 - `$this`, anonymous or incompatible class scope, and static local state;
 - captured objects, resources, and closures;
 - named callables;
-- `eval`, include/require, PHP mode switches, nonportable external `declare` directives, magic constants and direct references to the file-specific `__COMPILER_HALT_OFFSET__` (including `constant()` and `defined()` lookups with literal or concatenated literal names), nested named declarations, unresolved unqualified namespace-fallback symbols and ambiguous unqualified function calls with both a global and a namespaced target, runtime user constants, and functions defined only in the provider source file;
+- `eval`, include/require, PHP mode switches, nonportable external `declare` directives, magic constants and direct references to the file-specific `__COMPILER_HALT_OFFSET__` (including `constant()` and `defined()` lookups with literal names, concatenations, or names identifiable from captures and unpacked arguments), nested named declarations, unresolved unqualified namespace-fallback symbols and ambiguous unqualified function calls with both a global and a namespaced target, runtime user constants, and functions defined only in the provider source file;
 - missing, structurally changed, ambiguous, or invalid source.
+
+Checks for file-dependent constant names are conservative: a matching initial capture can cause rejection even if later reassigned. Names obtained only at runtime (including indirect callable invocations) are not statically verified and must not refer to file-dependent constants.
 
 The provider source must not be modified after the runtime closure is created. Capture order is compared for explicit capture lists and for arrow expressions with verified Zend traversal order (including arrays, binary operators, conditionals, unary operators, casts, array access, calls, interpolation and nested closure captures). Other expressions use conservative capture-set matching. PHP Reflection does not expose closure body opcodes, so a body-only edit that preserves the reflected location, signature, and captures cannot be detected safely without executing user code.
 

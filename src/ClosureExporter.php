@@ -56,6 +56,7 @@ final class ClosureExporter implements VarExportInterface, VarExportAwareInterfa
         new NodeTraverser(new ClosurePortabilityAnalyzer(
             $reflection->getFileName() ?: 'unknown',
             $reflection->getStartLine() ?: 1,
+            $reflection->getClosureUsedVariables(),
         ))->traverse([$node]);
         $this->assertNoByReferenceCaptures($node, $reflection);
 
