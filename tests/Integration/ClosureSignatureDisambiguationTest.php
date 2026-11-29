@@ -554,3 +554,40 @@ it('does not distinguish builtin union order when the runtime normalizes it', fu
         unlink($path);
     }
 });
+
+it('matches reflected union signatures independently of builtin type position in source', function (
+    string $builtin,
+    mixed $value,
+    bool $builtinFirst,
+): void {
+    $type = $builtinFirst ? $builtin . '|\Countable' : '\Countable|' . $builtin;
+    $path = createTemporaryPhpFile(
+        'componenta-builtin-union-',
+        '<?php declare(strict_types=1); return static fn (' . $type . ' $value): ' . $type . ' => $value;',
+    );
+
+    try {
+        $original = requireClosureFile($path);
+        $restored = evaluateClosureExpression(VarExport::withDefaults()->export($original));
+        $native = new ReflectionFunction($original);
+        $exported = new ReflectionFunction($restored);
+        $countable = new \ArrayIterator([42]);
+
+        expect($restored($value))->toBe($original($value))
+            ->and($restored($countable))->toBe($countable)
+            ->and((string) $exported->getParameters()[0]->getType())->toBe((string) $native->getParameters()[0]->getType())
+            ->and((string) $exported->getReturnType())->toBe((string) $native->getReturnType());
+    } finally {
+        unlink($path);
+    }
+})->with([
+    'array' => ['array', [1, 2]],
+    'bool' => ['bool', true],
+    'callable' => ['callable', 'strlen'],
+    'false' => ['false', false],
+    'float' => ['float', 1.25],
+    'int' => ['int', 42],
+    'null' => ['null', null],
+    'string' => ['string', 'value'],
+    'true' => ['true', true],
+])->with([false, true]);
