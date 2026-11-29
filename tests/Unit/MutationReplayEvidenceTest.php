@@ -103,13 +103,14 @@ it('retains every original result in a valid inventory', function (): void {
         mutationInventoryEntry('c', 'uncovered'),
         mutationInventoryEntry('d', 'timeout'),
     ];
-    $manifest = ['total' => 4, 'mutations' => $entries];
+    $manifest = ['environment_hash' => str_repeat('c', 64), 'total' => 4, 'mutations' => $entries];
 
     expect(MutationInventory::parse(json_encode($manifest, JSON_THROW_ON_ERROR)))->toBe($manifest);
 });
 
 it('rejects duplicate mutation identifiers instead of counting them twice', function (): void {
     $manifest = [
+        'environment_hash' => str_repeat('c', 64),
         'total' => 2,
         'mutations' => [
             mutationInventoryEntry('duplicate', 'tested'),
@@ -123,6 +124,7 @@ it('rejects duplicate mutation identifiers instead of counting them twice', func
 
 it('rejects an incomplete inventory even when its reported score is high', function (): void {
     $manifest = [
+        'environment_hash' => str_repeat('c', 64),
         'total' => 2,
         'pest_score' => 100.0,
         'mutations' => [mutationInventoryEntry('only', 'tested')],
@@ -137,6 +139,7 @@ it('rejects an invalid mutation status or file hash', function (string $field, s
     $entry[$field] = $value;
 
     expect(fn (): array => MutationInventory::parse(json_encode([
+        'environment_hash' => str_repeat('c', 64),
         'total' => 1,
         'mutations' => [$entry],
     ], JSON_THROW_ON_ERROR)))->toThrow(RuntimeException::class, 'Unexpected or incomplete mutation result');
@@ -181,3 +184,13 @@ it('rejects identity controls without complete passing evidence', function (): v
             ->toThrow(RuntimeException::class, 'Mutation instrumentation changed an identical source replacement');
     }
 });
+
+it('rejects old inventories and invalid environment hashes', function (?string $hash): void {
+    $manifest = ['total' => 1, 'mutations' => [mutationInventoryEntry('one', 'tested')]];
+    if ($hash !== null) {
+        $manifest['environment_hash'] = $hash;
+    }
+
+    expect(fn (): array => MutationInventory::parse(json_encode($manifest, JSON_THROW_ON_ERROR)))
+        ->toThrow(RuntimeException::class, 'Invalid or incomplete mutation inventory');
+})->with([null, '', str_repeat('z', 64), str_repeat('a', 63)]);

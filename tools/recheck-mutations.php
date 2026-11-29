@@ -2,6 +2,7 @@
 
 declare(strict_types=1);
 
+use Componenta\VarExport\Tests\Support\MutationEnvironment;
 use Componenta\VarExport\Tests\Support\MutationInventory;
 use Componenta\VarExport\Tests\Support\MutationReplayEvidence;
 use Symfony\Component\Process\Exception\ProcessTimedOutException;
@@ -70,6 +71,11 @@ function runMutationSuite(
 
 function recheckMutations(string $manifestPath): int
 {
+    $reportPath = $manifestPath . '.recheck.json';
+    if (is_file($reportPath) && !unlink($reportPath)) {
+        throw new RuntimeException('Cannot remove the previous replay report.');
+    }
+
     $contents = file_get_contents($manifestPath);
     if ($contents === false) {
         throw new RuntimeException('Cannot read the mutation inventory. Run Pest with COMPONENTA_MUTATION_MANIFEST first.');
@@ -78,6 +84,7 @@ function recheckMutations(string $manifestPath): int
     $manifest = MutationInventory::parse($contents);
 
     $root = dirname(__DIR__);
+    MutationEnvironment::assertMatches($manifest['environment_hash'], $root);
     $sourceRoot = $root . DIRECTORY_SEPARATOR . 'src' . DIRECTORY_SEPARATOR;
     $mutantRoot = realpath($root . '/vendor/pestphp/pest-plugin-mutate/.temp/mutations');
     if ($mutantRoot === false) {
@@ -94,11 +101,6 @@ function recheckMutations(string $manifestPath): int
     $replayed = 0;
     $results = [];
     $controls = [];
-
-    $reportPath = $manifestPath . '.recheck.json';
-    if (is_file($reportPath) && !unlink($reportPath)) {
-        throw new RuntimeException('Cannot remove the previous replay report.');
-    }
 
     try {
         $baseline = runMutationSuite($junit);
@@ -178,11 +180,13 @@ function recheckMutations(string $manifestPath): int
         }
     }
 
+    MutationEnvironment::assertMatches($manifest['environment_hash'], $root);
     $total = $manifest['total'];
     // Unlike Pest's built-in MSI, this conservative supplemental figure does
     // not count timeouts as detections. It never removes mutations.
     $score = 100 * ($pestDetected + $replayedDetected) / $total;
     $report = [
+        'environment_hash' => $manifest['environment_hash'],
         'total' => $total,
         'pest_detected' => $pestDetected,
         'identity_controls' => array_keys($controls),

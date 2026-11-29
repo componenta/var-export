@@ -11,6 +11,7 @@ final class MutationInventory
 {
     /**
      * @return array{
+     *     environment_hash: string,
      *     total: int,
      *     mutations: list<array{
      *         id: string,
@@ -25,7 +26,8 @@ final class MutationInventory
     public static function parse(string $json): array
     {
         $manifest = json_decode($json, true, flags: JSON_THROW_ON_ERROR);
-        if (!is_array($manifest) || !is_array($manifest['mutations'] ?? null)
+        if (!is_array($manifest) || !self::validHash($manifest['environment_hash'] ?? null)
+            || !is_array($manifest['mutations'] ?? null)
             || !array_is_list($manifest['mutations'])
             || !is_int($manifest['total'] ?? null) || $manifest['total'] < 1
             || count($manifest['mutations']) !== $manifest['total']
@@ -63,7 +65,11 @@ final class MutationInventory
             ];
         }
 
-        return ['total' => $manifest['total'], 'mutations' => $mutations];
+        return [
+            'environment_hash' => $manifest['environment_hash'],
+            'total' => $manifest['total'],
+            'mutations' => $mutations,
+        ];
     }
 
     /** @phpstan-assert-if-true string $hash */

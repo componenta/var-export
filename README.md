@@ -162,6 +162,8 @@ COMPONENTA_MUTATION_MANIFEST=/tmp/var-export-mutations.json composer mutation
 composer mutation:recheck -- /tmp/var-export-mutations.json
 ```
 
+The inventory fingerprints project source, tests, tools, Composer lock and installed dependency files, PHPUnit configuration, and the PHP version, extensions and INI files. Generated vendor caches and mutation files are excluded. Changed inputs invalidate the inventory; regenerate it before replaying. Symlinked dependency directories are not supported by this fingerprint check.
+
 Run the second command even if Pest reports a score below 90%. It verifies the unmutated suite first, then runs an identical-byte replacement control for each source file using the actual mutation instrumentation. A failed identity control aborts the replay without publishing a score. Additional detections require a test failure or error recorded in JUnit; the report retains the failing test identities. It retains every mutation in the denominator and never counts timeouts as detections. The original Pest threshold remains unchanged; the supplemental rechecked score is reported separately. CI runs both checks. PHP subprocess tests inherit the active mutation through a test-only bootstrap, so they exercise the same source replacement as the main Pest process rather than silently loading the original implementation.
 
 The benchmark reports median microseconds per operation over five samples for scalars, arrays, enums, closure export with a fresh and reused exporter, and loading generated closure expressions. Run it on the same PHP version and machine when comparing revisions; do not compare absolute timings across environments.

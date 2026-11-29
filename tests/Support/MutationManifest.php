@@ -11,12 +11,15 @@ use RuntimeException;
 /** @internal Development-only adapter for Pest's generated mutation inventory. */
 final readonly class MutationManifest implements FinishMutationSuiteSubscriber
 {
-    public function __construct(private string $path)
-    {
+    public function __construct(
+        private string $path,
+        private string $environmentHash,
+    ) {
     }
 
     public function notify(FinishMutationSuite $event): void
     {
+        MutationEnvironment::assertMatches($this->environmentHash, dirname(__DIR__, 2));
         $repository = $event->mutationSuite->repository;
         $entries = [];
         foreach ($repository->all() as $collection) {
@@ -52,6 +55,7 @@ final readonly class MutationManifest implements FinishMutationSuiteSubscriber
         }
 
         if (file_put_contents($this->path, json_encode([
+            'environment_hash' => $this->environmentHash,
             'total' => $repository->total(),
             'pest_score' => $repository->score(),
             'mutations' => $entries,
