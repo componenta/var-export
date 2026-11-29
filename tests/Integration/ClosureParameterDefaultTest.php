@@ -36,6 +36,9 @@ it('preserves integer literal defaults that PHP promotes according to the parame
     'nullable float' => ['?float', 1.0],
     'float and string' => ['float|string', 1.0],
     'float and int' => ['float|int', 1],
+    'mixed-case builtin' => ['FLoAt', 1.0],
+    'intersection or float' => ['(\Countable&\Iterator)|float', 1.0],
+    'intersection or float or int' => ['(\Countable&\Iterator)|float|int', 1],
     'mixed' => ['mixed', 1],
     'int' => ['int', 1],
 ]);

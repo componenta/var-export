@@ -158,3 +158,81 @@ it('rejects a source default that no longer names the same constant', function (
     'different constant' => ['\PHP_INT_MIN'],
     'same literal value' => [(string) PHP_INT_MAX],
 ]);
+
+#[Attribute(Attribute::TARGET_FUNCTION | Attribute::TARGET_PARAMETER)]
+final readonly class SignatureVariadicOptions
+{
+    /** @var array<array-key, int> */
+    public array $options;
+
+    public function __construct(int ...$options)
+    {
+        $this->options = $options;
+    }
+}
+
+it('does not confuse a named attribute argument label with a user constant of the same name', function (bool $parameter): void {
+    $label = 'componenta_option_' . bin2hex(random_bytes(8));
+    expect(define($label, 999))->toBeTrue();
+
+    $attribute = '#[\\' . SignatureVariadicOptions::class . '(' . $label . ': 42)]';
+    $expression = $parameter
+        ? 'static fn (' . $attribute . ' int $value = 7): int => $value'
+        : $attribute . ' static fn (int $value = 7): int => $value';
+    $path = createTemporaryPhpFile(
+        'componenta-named-label-',
+        '<?php declare(strict_types=1); return ' . $expression . ';',
+    );
+
+    try {
+        $original = requireClosureFile($path);
+        $restored = evaluateClosureExpression(VarExport::withDefaults()->export($original));
+        $reflection = new ReflectionFunction($restored);
+        $attributes = $parameter
+            ? $reflection->getParameters()[0]->getAttributes(SignatureVariadicOptions::class)
+            : $reflection->getAttributes(SignatureVariadicOptions::class);
+
+        expect($restored())->toBe(7)
+            ->and($attributes)->toHaveCount(1)
+            ->and($attributes[0]->getArguments())->toBe([$label => 42])
+            ->and($attributes[0]->newInstance()->options)->toBe([$label => 42]);
+    } finally {
+        unlink($path);
+    }
+})->with([false, true]);
+
+it('distinguishes same-line closures when one declares an attribute and the other has none', function (bool $parameter): void {
+    $attribute = '#[\\' . SignatureTestOptions::class . '(1)]';
+    $first = $parameter
+        ? 'static fn (' . $attribute . ' int $value = 0): int => 11'
+        : $attribute . ' static fn (int $value = 0): int => 11';
+    $path = createTemporaryPhpFile(
+        'componenta-attribute-count-',
+        '<?php declare(strict_types=1); return [' . $first . ', static fn (int $value = 0): int => 22];',
+    );
+
+    try {
+        [$originalFirst, $originalSecond] = requireSignatureClosurePair($path);
+        $exporter = VarExport::withDefaults();
+        $firstClosure = evaluateClosureExpression($exporter->export($originalFirst));
+        $secondClosure = evaluateClosureExpression($exporter->export($originalSecond));
+
+        expect($firstClosure())->toBe(11)
+            ->and($secondClosure())->toBe(22);
+
+        $firstReflection = new ReflectionFunction($firstClosure);
+        $secondReflection = new ReflectionFunction($secondClosure);
+        $firstAttributes = $parameter
+            ? $firstReflection->getParameters()[0]->getAttributes()
+            : $firstReflection->getAttributes();
+        $secondAttributes = $parameter
+            ? $secondReflection->getParameters()[0]->getAttributes()
+            : $secondReflection->getAttributes();
+
+        expect($firstAttributes)->toHaveCount(1)
+            ->and($firstAttributes[0]->getArguments())->toBe([1])
+            ->and($secondAttributes)->toBe([]);
+    } finally {
+        unlink($path);
+    }
+})->with([false, true]);
