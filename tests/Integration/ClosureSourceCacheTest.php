@@ -142,3 +142,40 @@ it('invalidates a cached source even when the file size and modification time ar
         unlink($path);
     }
 });
+
+it('keeps exports independent across many providers including oversized source files', function (): void {
+    $exporter = VarExport::withDefaults();
+    $paths = [];
+    $closures = [];
+    $expressions = [];
+    $source = static fn (int $value, int $padding): string => '<?php declare(strict_types=1); /*'
+        . str_repeat('x', $padding) . '*/ return static fn (int $value = ' . $value . '): int => $value;';
+
+    try {
+        foreach ([0, 0, 262000, 262144, 262145, 0, 0] as $value => $padding) {
+            $path = createTemporaryPhpFile('componenta-multiple-snapshots-', $source($value, $padding));
+            $paths[$value] = $path;
+            $closures[$value] = requireClosureFile($path);
+            $expressions[$value] = $exporter->export($closures[$value]);
+
+            expect(evaluateClosureExpression($expressions[$value])())->toBe($value);
+        }
+
+        // Revisit older and newer files across cache eviction and bypass.
+        foreach ([6, 0, 4, 2, 1, 5, 3, 0] as $value) {
+            expect($exporter->export($closures[$value]))->toBe($expressions[$value]);
+        }
+
+        overwriteFile($paths[0], $source(77, 0));
+        expect(fn (): string => $exporter->export($closures[0]))
+            ->toThrow(ExportException::class, 'no longer matches');
+        expect(evaluateClosureExpression($exporter->export(requireClosureFile($paths[0])))())->toBe(77);
+
+        // The changed provider must not corrupt another file's snapshot.
+        expect($exporter->export($closures[4]))->toBe($expressions[4]);
+    } finally {
+        foreach ($paths as $path) {
+            unlink($path);
+        }
+    }
+});
