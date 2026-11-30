@@ -19,7 +19,7 @@ it('exports canonical scalar literals', function (mixed $value, string $expected
     'false' => [false, 'false'],
     'zero' => [0, '0'],
     'negative integer' => [-42, '-42'],
-    'minimum integer' => [PHP_INT_MIN, (string) (PHP_INT_MIN + 1) . ' - 1'],
+    'minimum integer' => [PHP_INT_MIN, '(' . (PHP_INT_MIN + 1) . ' - 1)'],
     'maximum integer' => [PHP_INT_MAX, '9223372036854775807'],
     'integer-valued float' => [1.0, '1.0'],
     'positive signed zero' => [0.0, '0.0'],
@@ -41,6 +41,13 @@ it('round-trips integer boundaries without changing their type', function (int $
     'minimum integer' => [PHP_INT_MIN],
     'maximum integer' => [PHP_INT_MAX],
 ]);
+
+it('preserves the minimum integer when composed with higher precedence operators', function (): void {
+    $expression = requireExpression(new ScalarExporter()->export(PHP_INT_MIN));
+
+    expect(evaluateExpression($expression . ' * 0'))->toBe(0)
+        ->and(evaluateExpression('~' . $expression))->toBe(~PHP_INT_MIN);
+});
 
 it('round-trips finite floats without losing their bit representation', function (float $value): void {
     $expression = requireExpression(new ScalarExporter()->export($value));

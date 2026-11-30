@@ -55,7 +55,7 @@ PHP);
 
 it('exports the minimum integer key without float coercion', function (): void {
     $value = [PHP_INT_MIN => 'minimum'];
-    $minimum = (string) (PHP_INT_MIN + 1) . ' - 1';
+    $minimum = '(' . (PHP_INT_MIN + 1) . ' - 1)';
     $expression = VarExport::withDefaults()->export($value);
 
     expect($expression)->toBe("[\n    {$minimum} => \"minimum\",\n]")

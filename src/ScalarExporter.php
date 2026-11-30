@@ -21,7 +21,7 @@ final readonly class ScalarExporter implements VarExportInterface
     private static function exportInt(int $value): string
     {
         return $value === PHP_INT_MIN
-            ? (string) ($value + 1) . ' - 1'
+            ? '(' . ($value + 1) . ' - 1)'
             : (string) $value;
     }
 
