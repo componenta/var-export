@@ -91,3 +91,54 @@ it('preserves the observable scope of a closure rebound to an interface or trait
         unlink($provider);
     }
 })->with(['interface', 'trait']);
+
+it('leaves class dependencies declared in the provider to runtime autoloading', function (bool $available, string $expected): void {
+    $class = 'ComponentaProviderDependency' . bin2hex(random_bytes(8));
+    $provider = createTemporaryPhpFile(
+        'componenta-dependency-provider-',
+        '<?php declare(strict_types=1); class ' . $class
+        . ' { public function value(): int { return 42; } } return static fn (): int => (new ' . $class . '())->value();',
+    );
+    $artifact = null;
+    $runner = null;
+
+    try {
+        $original = requireClosureFile($provider);
+        expect($original())->toBe(42);
+        $expression = VarExport::withDefaults()->export($original);
+        $artifact = createTemporaryPhpFile(
+            'componenta-dependency-artifact-',
+            '<?php declare(strict_types=1); return ' . $expression . ';',
+        );
+        $runner = createTemporaryPhpFile(
+            'componenta-dependency-runner-',
+            '<?php declare(strict_types=1); require '
+            . var_export(dirname(__DIR__, 2) . '/vendor/autoload.php', true) . '; '
+            . '$autoloadCalls = 0; spl_autoload_register(static function (string $name) use (&$autoloadCalls): void { '
+            . 'if ($name === ' . var_export($class, true) . ') { ++$autoloadCalls; '
+            . ($available ? 'require ' . var_export($provider, true) . ';' : '')
+            . '} }); $closure = require ' . var_export($artifact, true) . '; '
+            . 'if (!$closure instanceof \\Closure) { throw new \\LogicException("Expected a closure."); } '
+            . 'echo $autoloadCalls, ":"; try { echo $closure(); } catch (\\Error $error) { '
+            . 'if (!str_contains($error->getMessage(), ' . var_export('Class "' . $class . '" not found', true)
+            . ')) { throw $error; } echo "missing"; } echo ":", $autoloadCalls;',
+        );
+
+        $process = new Process(phpSubprocessCommand($runner), timeout: 30);
+        $process->run();
+        expect($process->getErrorOutput())->toBe('')
+            ->and($process->getExitCode())->toBe(0)
+            ->and($process->getOutput())->toBe($expected);
+    } finally {
+        unlink($provider);
+        if ($artifact !== null) {
+            unlink($artifact);
+        }
+        if ($runner !== null) {
+            unlink($runner);
+        }
+    }
+})->with([
+    'autoloadable provider class' => [true, '0:42:1'],
+    'missing provider class' => [false, '0:missing:1'],
+]);
