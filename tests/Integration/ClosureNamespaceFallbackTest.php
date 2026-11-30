@@ -78,3 +78,33 @@ it('allows unqualified calls when only the namespaced target exists outside the 
         unlink($dependency);
     }
 });
+
+it('freezes the namespace fallback target at export before the original closure is first invoked', function (): void {
+    $namespace = 'ComponentaLateFallback' . bin2hex(random_bytes(8));
+    $prefix = '<?php declare(strict_types=1); namespace ' . $namespace . '; ';
+    $provider = createTemporaryPhpFile(
+        'componenta-late-fallback-',
+        $prefix . 'return static fn (string $value): int => strlen($value);',
+    );
+    $dependency = createTemporaryPhpFile(
+        'componenta-late-fallback-dependency-',
+        $prefix . 'function strlen(string $value): int { return 999; }',
+    );
+
+    try {
+        $original = requireClosureFile($provider);
+        $exporter = VarExport::withDefaults();
+        $restored = evaluateClosureExpression($exporter->export($original));
+
+        // The original call has not resolved its function target yet.
+        require $dependency;
+
+        expect($original('abc'))->toBe(999)
+            ->and($restored('abc'))->toBe(3)
+            ->and(fn (): string => $exporter->export($original))
+            ->toThrow(ExportException::class, 'ambiguous unqualified function');
+    } finally {
+        unlink($provider);
+        unlink($dependency);
+    }
+});
