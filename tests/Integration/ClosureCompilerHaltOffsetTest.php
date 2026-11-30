@@ -174,6 +174,21 @@ it('rejects halt-offset lookups hidden in a capture or unpacked argument', funct
     'captured null' => ['$name = null; ', 'static fn () => constant($name ?? "__COMPILER_HALT_OFFSET__")', false],
     'captured boolean array index' => ['$names = [1 => "__COMPILER_HALT_OFFSET__"]; $key = true; ', 'static fn () => constant($names[$key])', false],
     'known null array member' => ['$names = ["name" => null]; ', 'static fn () => constant($names["name"] ?? "__COMPILER_HALT_OFFSET__")', false],
+    'capture after nested arrow scope' => [
+        '$name = "__COMPILER_HALT_OFFSET__"; ',
+        'static function () use ($name) { (static fn ($name) => constant($name))("PHP_VERSION_ID"); return constant($name); }',
+        false,
+    ],
+    'capture after nested block scope' => [
+        '$name = "__COMPILER_HALT_OFFSET__"; ',
+        'static function () use ($name) { (static function ($name) { return constant($name); })("PHP_VERSION_ID"); return constant($name); }',
+        false,
+    ],
+    'capture after sibling closure scopes' => [
+        '$name = "__COMPILER_HALT_OFFSET__"; ',
+        'static function () use ($name) { (static fn ($name) => constant($name))("PHP_VERSION_ID"); return (static fn () => constant($name))(); }',
+        false,
+    ],
 ]);
 
 it('preserves ordinary captured and unpacked constant names', function (string $setup, string $body): void {
@@ -206,4 +221,20 @@ it('preserves ordinary captured and unpacked constant names', function (string $
     'ordinary normalized index' => ['', 'static fn () => constant([1 => "PHP_VERSION_ID", 2 => "__COMPILER_HALT_OFFSET__"][true])'],
     'ordinary captured false condition' => ['$flag = false; ', 'static fn () => constant($flag ? "__COMPILER_HALT_OFFSET__" : "PHP_VERSION_ID")'],
     'ordinary captured false array key' => ['$names = [0 => "PHP_VERSION_ID", 1 => "__COMPILER_HALT_OFFSET__"]; $key = false; ', 'static fn () => constant($names[$key])'],
+    'nested block local variable does not inherit an outer capture' => [
+        '$name = "__COMPILER_HALT_OFFSET__"; ',
+        'static function () use ($name) { return (static function () { $name = "PHP_VERSION_ID"; return constant($name); })(); }',
+    ],
+    'nested arrow inherits a shadowing parameter' => [
+        '$name = "__COMPILER_HALT_OFFSET__"; ',
+        'static function () use ($name) { return (static function ($name) { return (static fn () => constant($name))(); })("PHP_VERSION_ID"); }',
+    ],
+    'ordinary unpacked boolean key with capture' => [
+        '$name = "PHP_VERSION_ID"; ',
+        'static fn () => constant(...[false => $name])',
+    ],
+    'ordinary negative float array key' => [
+        '$names = [-2 => "PHP_VERSION_ID"]; $key = -2.0; ',
+        'static fn () => constant($names[$key])',
+    ],
 ]);

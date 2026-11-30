@@ -47,6 +47,14 @@ it('classifies literal metadata and returns its exact typed value', function (st
         '[TRUE => +4, FALSE => -2, NULL => ["nested" => +1.25], "01" => 7]',
         [1 => 4, 0 => -2, '' => ['nested' => 1.25], '01' => 7],
     ],
+    'integral float keys' => [
+        '[-0.0 => "zero", -2.0 => "negative", 2.0 => "positive"]',
+        [0 => 'zero', -2 => 'negative', 2 => 'positive'],
+    ],
+    'minimum integral float key' => [
+        '[' . sprintf('%.0F', (float) PHP_INT_MIN) . '.0 => "minimum"]',
+        [PHP_INT_MIN => 'minimum'],
+    ],
     'integer limits' => [
         '[' . PHP_INT_MAX . ' => "max", ' . PHP_INT_MIN . ' => "min"]',
         [PHP_INT_MAX => 'max', PHP_INT_MIN => 'min'],
@@ -73,6 +81,9 @@ it('does not pretend that nonliteral or unsafe metadata is a verified value', fu
     'infinite key' => ['[1e999 => 1]'],
     'negative infinite key' => ['[-1e999 => 1]'],
     'positive overflow key' => ['[1e30 => 1]'],
+    'first integral float beyond the maximum integer' => [
+        '[' . sprintf('%.0F', -(float) PHP_INT_MIN) . '.0 => 1]',
+    ],
     'negative overflow key' => ['[-1e30 => 1]'],
     'array key' => ['[[] => 1]'],
 ]);
