@@ -41,6 +41,12 @@ it('rejects direct access to the compiler halt offset tied to the provider file'
     'nested concatenation' => ['', 'constant("__" . ("COMPILER_" . "HALT_OFFSET") . "__")'],
     'concatenated alias' => ['namespace ComponentaHaltConcat; use function constant as readConstant; ', 'readConstant("__COMPILER_HALT_" . "OFFSET__")'],
     'concatenated named argument' => ['', 'constant(name: "__COMPILER" . "_HALT_OFFSET__")'],
+    'true conditional' => ['', 'constant(true ? "__COMPILER_HALT_OFFSET__" : "PHP_VERSION_ID")'],
+    'false conditional' => ['', 'constant(false ? "PHP_VERSION_ID" : "__COMPILER_HALT_OFFSET__")'],
+    'shorthand conditional' => ['', 'constant("__COMPILER_HALT_OFFSET__" ?: "PHP_VERSION_ID")'],
+    'null coalescing' => ['', 'constant(null ?? "__COMPILER_HALT_OFFSET__")'],
+    'boolean array index' => ['', 'constant([true => "__COMPILER_HALT_OFFSET__"][true])'],
+    'integral float array index' => ['', 'constant([1 => "__COMPILER_HALT_OFFSET__"][1.0])'],
 ]);
 
 it('does not reject a portable closure merely because its provider contains a compiler halt directive', function (): void {
@@ -82,6 +88,8 @@ it('rejects literal defined lookups of the compiler halt offset in the source fi
     'concatenated literal' => ['', 'defined("\\\\" . "__COMPILER" . "_HALT_OFFSET__")'],
     'concatenated alias' => ['namespace ComponentaHaltDefinedConcat; use function defined as hasConstant; ', 'hasConstant("\\\\__COMPILER_" . "HALT_OFFSET__")'],
     'concatenated named argument' => ['', 'defined(constant_name: "\\\\__COMPILER_HALT_" . "OFFSET__")'],
+    'conditional defined name' => ['', 'defined(true ? "\\\\__COMPILER_HALT_OFFSET__" : "PHP_VERSION_ID")'],
+    'boolean index defined name' => ['', 'defined([1 => "\\\\__COMPILER_HALT_OFFSET__"][true])'],
 ]);
 
 it('preserves ordinary literal constant existence checks', function (): void {
@@ -122,6 +130,8 @@ it('preserves ordinary constant lookups with literal concatenation and runtime-s
     'runtime name' => ['constant($name)', ['PHP_VERSION_ID']],
     'runtime suffix' => ['constant("PHP_" . $name)', ['VERSION_ID']],
     'runtime prefix' => ['constant($name . "_VERSION_ID")', ['PHP']],
+    'runtime conditional' => ['constant($name ? "PHP_VERSION_ID" : "__COMPILER_HALT_OFFSET__")', ['yes']],
+    'runtime coalescing' => ['constant($name ?? "__COMPILER_HALT_OFFSET__")', ['PHP_VERSION_ID']],
 ]);
 
 it('rejects halt-offset lookups hidden in a capture or unpacked argument', function (
@@ -159,6 +169,11 @@ it('rejects halt-offset lookups hidden in a capture or unpacked argument', funct
     'defined unpack' => ['', 'static fn () => defined(...["\\\\__COMPILER_HALT_OFFSET__"])', true],
     'defined captured name' => ['$name = "\\\\__COMPILER_HALT_OFFSET__"; ', 'static fn () => defined($name)', true],
     'defined captured named unpack' => ['$names = ["constant_name" => "\\\\__COMPILER_HALT_OFFSET__"]; ', 'static fn () => defined(...$names)', true],
+    'boolean key with capture' => ['$name = "__COMPILER_HALT_OFFSET__"; ', 'static fn () => constant(...[true => $name])', false],
+    'captured condition' => ['$flag = true; ', 'static fn () => constant($flag ? "__COMPILER_HALT_OFFSET__" : "PHP_VERSION_ID")', false],
+    'captured null' => ['$name = null; ', 'static fn () => constant($name ?? "__COMPILER_HALT_OFFSET__")', false],
+    'captured boolean array index' => ['$names = [1 => "__COMPILER_HALT_OFFSET__"]; $key = true; ', 'static fn () => constant($names[$key])', false],
+    'known null array member' => ['$names = ["name" => null]; ', 'static fn () => constant($names["name"] ?? "__COMPILER_HALT_OFFSET__")', false],
 ]);
 
 it('preserves ordinary captured and unpacked constant names', function (string $setup, string $body): void {
@@ -184,4 +199,11 @@ it('preserves ordinary captured and unpacked constant names', function (string $
     'captured unpack' => ['$names = ["name" => "PHP_VERSION_ID"]; ', 'static fn () => constant(...$names)'],
     'shadowed arrow parameter' => ['$name = "__COMPILER_HALT_OFFSET__"; ', 'static fn () => (static fn ($name) => constant($name))("PHP_VERSION_ID")'],
     'shadowed closure parameter' => ['$name = "__COMPILER_HALT_OFFSET__"; ', 'static function () use ($name) { return (static function ($name) { return constant($name); })("PHP_VERSION_ID"); }'],
+    'ordinary conditional' => ['', 'static fn () => constant(true ? "PHP_VERSION_ID" : "__COMPILER_HALT_OFFSET__")'],
+    'ordinary false conditional' => ['', 'static fn () => constant(false ? "__COMPILER_HALT_OFFSET__" : "PHP_VERSION_ID")'],
+    'ordinary shorthand conditional' => ['', 'static fn () => constant("PHP_VERSION_ID" ?: "__COMPILER_HALT_OFFSET__")'],
+    'ordinary coalescing' => ['', 'static fn () => constant("PHP_VERSION_ID" ?? "__COMPILER_HALT_OFFSET__")'],
+    'ordinary normalized index' => ['', 'static fn () => constant([1 => "PHP_VERSION_ID", 2 => "__COMPILER_HALT_OFFSET__"][true])'],
+    'ordinary captured false condition' => ['$flag = false; ', 'static fn () => constant($flag ? "__COMPILER_HALT_OFFSET__" : "PHP_VERSION_ID")'],
+    'ordinary captured false array key' => ['$names = [0 => "PHP_VERSION_ID", 1 => "__COMPILER_HALT_OFFSET__"]; $key = false; ', 'static fn () => constant($names[$key])'],
 ]);

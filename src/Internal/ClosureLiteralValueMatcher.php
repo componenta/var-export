@@ -78,25 +78,8 @@ final class ClosureLiteralValueMatcher
                 return ['verifiable' => false, 'value' => null];
             }
 
-            $index = $key['value'];
+            $index = self::normalizeArrayKey($key['value']);
             if ($index === null) {
-                $index = '';
-            } elseif (is_bool($index)) {
-                $index = (int) $index;
-            } elseif (
-                is_float($index)
-                && is_finite($index)
-                && $index >= (float) PHP_INT_MIN
-                && $index < -(float) PHP_INT_MIN
-                && floor($index) === $index
-            ) {
-                // Check the range before casting: PHP 8.5 warns on overflow.
-                // The upper bound is exclusive because PHP_INT_MAX rounds up
-                // to 2^63 when converted to a float on a 64-bit host.
-                $index = (int) $index;
-            }
-
-            if (!is_int($index) && !is_string($index)) {
                 return ['verifiable' => false, 'value' => null];
             }
 
@@ -104,6 +87,33 @@ final class ClosureLiteralValueMatcher
         }
 
         return ['verifiable' => true, 'value' => $value];
+    }
+
+    /** Normalize keys without lossy conversions or native diagnostics. */
+    public static function normalizeArrayKey(mixed $key): int|string|null
+    {
+        if ($key === null) {
+            return '';
+        }
+
+        if (is_bool($key)) {
+            return (int) $key;
+        }
+
+        if (is_int($key) || is_string($key)) {
+            return $key;
+        }
+
+        // The positive bound is exclusive because PHP_INT_MAX rounds up
+        // to 2^63 when converted to a float on a 64-bit host.
+        if (is_float($key) && is_finite($key)
+            && $key >= (float) PHP_INT_MIN && $key < -(float) PHP_INT_MIN
+            && floor($key) === $key
+        ) {
+            return (int) $key;
+        }
+
+        return null;
     }
 
     public static function sameValue(mixed $left, mixed $right): bool

@@ -7,12 +7,12 @@ namespace Componenta\VarExport\Internal;
 use PhpParser\Node;
 use PhpParser\Node\Expr\Array_;
 use PhpParser\Node\Expr\ArrayDimFetch;
+use PhpParser\Node\Expr\BinaryOp\Coalesce;
 use PhpParser\Node\Expr\BinaryOp\Concat;
 use PhpParser\Node\Expr\FuncCall;
+use PhpParser\Node\Expr\Ternary;
 use PhpParser\Node\Expr\Variable;
 use PhpParser\Node\Name;
-use PhpParser\Node\Scalar\Int_;
-use PhpParser\Node\Scalar\String_;
 
 /** @internal Recognize potentially file-dependent constant lookups without running user code. */
 final class ClosureHaltOffsetLookup
@@ -37,7 +37,7 @@ final class ClosureHaltOffsetLookup
         if ($argument->unpack) {
             $value = self::unpackedValue($argument->value, $parameter, $captures);
         } elseif ($argument->name === null || $argument->name->toString() === $parameter) {
-            $value = self::knownValue($argument->value, $captures);
+            $value = self::knownValue($argument->value, $captures)['value'] ?? null;
         } else {
             return false;
         }
@@ -48,7 +48,7 @@ final class ClosureHaltOffsetLookup
     /** @param array<array-key, mixed> $captures */
     private static function unpackedValue(Node\Expr $expression, string $parameter, array $captures): mixed
     {
-        $value = self::knownValue($expression, $captures);
+        $value = self::knownValue($expression, $captures)['value'] ?? null;
         if (is_array($value)) {
             if (count($value) !== 1) {
                 return null;
@@ -72,8 +72,8 @@ final class ClosureHaltOffsetLookup
             return self::unpackedValue($item->value, $parameter, $captures);
         }
 
-        $key = $item->key === null ? 0 : self::knownValue($item->key, $captures);
-        if (!is_int($key) && !is_string($key)) {
+        $key = $item->key === null ? 0 : self::knownKey($item->key, $captures);
+        if ($key === null) {
             return null;
         }
 
@@ -81,43 +81,76 @@ final class ClosureHaltOffsetLookup
         $key = array_key_first([$key => true]);
 
         return is_int($key) || $key === $parameter
-            ? self::knownValue($item->value, $captures)
+            ? (self::knownValue($item->value, $captures)['value'] ?? null)
             : null;
     }
 
     /** @param array<array-key, mixed> $captures */
-    private static function knownValue(Node\Expr $expression, array $captures): mixed
+    private static function knownKey(Node\Expr $expression, array $captures): int|string|null
     {
-        if ($expression instanceof String_ || $expression instanceof Int_) {
-            return $expression->value;
-        }
+        $known = self::knownValue($expression, $captures);
 
-        if ($expression instanceof Array_) {
-            $literal = ClosureLiteralValueMatcher::evaluate($expression);
+        return $known === null ? null : ClosureLiteralValueMatcher::normalizeArrayKey($known['value']);
+    }
 
-            return $literal['verifiable'] ? $literal['value'] : null;
-        }
-
+    /**
+     * A null result means unknown; a known null value is represented separately.
+     *
+     * @param array<array-key, mixed> $captures
+     * @return array{value: mixed}|null
+     */
+    private static function knownValue(Node\Expr $expression, array $captures): ?array
+    {
         if ($expression instanceof Variable && is_string($expression->name)) {
-            return $captures[$expression->name] ?? null;
-        }
-
-        if ($expression instanceof Concat) {
-            $left = self::knownValue($expression->left, $captures);
-            $right = self::knownValue($expression->right, $captures);
-
-            return is_string($left) && is_string($right) ? $left . $right : null;
-        }
-
-        if ($expression instanceof ArrayDimFetch && $expression->dim !== null) {
-            $array = self::knownValue($expression->var, $captures);
-            $key = self::knownValue($expression->dim, $captures);
-
-            return is_array($array) && (is_int($key) || is_string($key))
-                ? ($array[$key] ?? null)
+            return array_key_exists($expression->name, $captures)
+                ? ['value' => $captures[$expression->name]]
                 : null;
         }
 
-        return null;
+        if ($expression instanceof Concat) {
+            $left = self::knownValue($expression->left, $captures)['value'] ?? null;
+            $right = self::knownValue($expression->right, $captures)['value'] ?? null;
+
+            return is_string($left) && is_string($right) ? ['value' => $left . $right] : null;
+        }
+
+        if ($expression instanceof Ternary) {
+            $condition = self::knownValue($expression->cond, $captures);
+            if ($condition === null) {
+                return null;
+            }
+
+            // Do not convert objects or resources while analyzing source.
+            $value = $condition['value'];
+            if ($value !== null && !is_scalar($value) && !is_array($value)) {
+                return null;
+            }
+
+            return $value
+                ? ($expression->if === null ? $condition : self::knownValue($expression->if, $captures))
+                : self::knownValue($expression->else, $captures);
+        }
+
+        if ($expression instanceof Coalesce) {
+            $left = self::knownValue($expression->left, $captures);
+            if ($left === null) {
+                return null;
+            }
+
+            return $left['value'] !== null ? $left : self::knownValue($expression->right, $captures);
+        }
+
+        if ($expression instanceof ArrayDimFetch && $expression->dim !== null) {
+            $array = self::knownValue($expression->var, $captures)['value'] ?? null;
+            $key = self::knownKey($expression->dim, $captures);
+
+            return is_array($array) && $key !== null && array_key_exists($key, $array)
+                ? ['value' => $array[$key]]
+                : null;
+        }
+
+        $literal = ClosureLiteralValueMatcher::evaluate($expression);
+
+        return $literal['verifiable'] ? ['value' => $literal['value']] : null;
     }
 }

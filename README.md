@@ -121,7 +121,7 @@ It rejects behavior that cannot be reproduced safely in a generated file, includ
 - `$this`, anonymous or incompatible class scope, and static local state;
 - captured objects, resources, and closures;
 - named callables;
-- `eval`, include/require, PHP mode switches, nonportable external `declare` directives, magic constants and direct references to the file-specific `__COMPILER_HALT_OFFSET__` (including `constant()` and `defined()` lookups with literal names, concatenations, or names identifiable from captures and unpacked arguments), nested named declarations, unresolved unqualified namespace-fallback symbols and ambiguous unqualified function calls with both a global and a namespaced target, runtime user constants, and functions defined only in the provider source file;
+- `eval`, include/require, PHP mode switches, nonportable external `declare` directives, magic constants and direct references to the file-specific `__COMPILER_HALT_OFFSET__` (including `constant()` and `defined()` lookups with literal names, concatenations, simple statically resolvable conditionals, array offsets, or names identifiable from captures and unpacked arguments), nested named declarations, unresolved unqualified namespace-fallback symbols and ambiguous unqualified function calls with both a global and a namespaced target, runtime user constants, and functions defined only in the provider source file;
 - missing, structurally changed, ambiguous, or invalid source.
 
 Checks for file-dependent constant names are conservative: a matching initial capture can cause rejection even if later reassigned. Names obtained only at runtime (including indirect callable invocations) are not statically verified and must not refer to file-dependent constants.
