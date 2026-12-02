@@ -50,7 +50,7 @@ it('fails rather than running unmutated code when the subprocess mutation config
     $runner = createTemporaryPhpFile('componenta-subprocess-incomplete-', '<?php echo "unexpected";');
 
     try {
-        $process = new Process(phpSubprocessCommand($runner), env: [
+        $process = new Process(phpSubprocessCommand('-d', 'display_errors=stderr', $runner), env: [
             'PEST_MUTATION_TESTING' => $runner,
             'PEST_MUTATION_FILE' => false,
         ], timeout: 30);

@@ -7,7 +7,7 @@ Requires PHP 8.4 or later.
 ## Installation
 
 ```bash
-composer require componenta/var-export:^2.0@dev
+composer require componenta/var-export:^3.0
 ```
 
 ## Quick start

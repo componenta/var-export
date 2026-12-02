@@ -20,7 +20,7 @@ it('exports canonical scalar literals', function (mixed $value, string $expected
     'zero' => [0, '0'],
     'negative integer' => [-42, '-42'],
     'minimum integer' => [PHP_INT_MIN, '(' . (PHP_INT_MIN + 1) . ' - 1)'],
-    'maximum integer' => [PHP_INT_MAX, '9223372036854775807'],
+    'maximum integer' => [PHP_INT_MAX, (string) PHP_INT_MAX],
     'integer-valued float' => [1.0, '1.0'],
     'positive signed zero' => [0.0, '0.0'],
     'negative signed zero' => [-0.0, '-0.0'],

@@ -7,7 +7,7 @@ Componenta VarExport преобразует поддерживаемые PHP-з�
 ## Установка
 
 ```bash
-composer require componenta/var-export:^2.0@dev
+composer require componenta/var-export:^3.0
 ```
 
 ## Быстрый старт
