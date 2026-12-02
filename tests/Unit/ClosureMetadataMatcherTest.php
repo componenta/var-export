@@ -33,6 +33,7 @@ final readonly class MetadataCatalogItem
 
 function findMetadataArrow(Closure $closure): ArrowFunction
 {
+    /** @var list<Node\Stmt>|null $nodes */
     static $nodes = null;
     if ($nodes === null) {
         $source = file_get_contents(__FILE__);
