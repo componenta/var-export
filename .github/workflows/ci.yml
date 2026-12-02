@@ -84,7 +84,8 @@ jobs:
           cp "$PWD/src/EnumExporter.php" "$identity"
           PEST_MUTATION_TESTING="$PWD/src/EnumExporter.php" PEST_MUTATION_FILE="$identity" XDEBUG_MODE=off \
             php vendor/bin/pest --compact --bail --no-coverage --do-not-cache-result --order-by=random --random-order-seed=314159
-      - run: composer mutation
+      - name: Record mutation outcomes with Pest
+        run: composer mutation:collect
         env:
           COMPONENTA_MUTATION_MANIFEST: ${{ runner.temp }}/var-export-mutations.json
       - name: Recheck surviving mutations against the full test suite
