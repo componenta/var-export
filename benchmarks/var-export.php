@@ -77,4 +77,4 @@ measure('closure (new captures)', 200, static function () use ($exporter, &$chan
 });
 
 $expression = $exporter->export($closure);
-measure('load generated closure', 1000, static fn (): mixed => eval('return ' . $expression . ';'));
+measure('load generated closure', 1000, static fn (): mixed => eval('declare(strict_types=1); return ' . $expression . ';'));

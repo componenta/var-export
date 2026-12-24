@@ -79,6 +79,12 @@ function overwriteFile(string $path, string $source): void
     if (file_put_contents($path, $source) === false) {
         throw new RuntimeException(sprintf('Unable to write temporary PHP file "%s".', $path));
     }
+
+    // Some tests deliberately restore the previous timestamp before requiring
+    // the replacement. PHP must compile the new fixture in that case too.
+    if (function_exists('opcache_invalidate')) {
+        opcache_invalidate($path, true);
+    }
 }
 
 function requireClosureFile(string $path): Closure

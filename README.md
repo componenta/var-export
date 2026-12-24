@@ -7,7 +7,7 @@ Requires PHP 8.4 or later.
 ## Installation
 
 ```bash
-composer require componenta/var-export:^3.0
+composer require componenta/var-export:^3.1
 ```
 
 ## Quick start
@@ -53,12 +53,14 @@ interface VarExportAwareInterface
 final class VarExport
 {
     public function __construct(VarExportInterface ...$exporters);
-    public static function withDefaults(): self;
+    public static function withDefaults(?bool $targetStrictTypes = null): self;
     public function export(mixed $var): string;
 }
 ```
 
 `VarExport` asks exporters in constructor order for the root value and for every nested array value. An exporter returns `null` when it does not support a value; every string, including an empty string, completes the chain. Custom exporters are responsible for returning a valid standalone PHP expression.
+
+If you generate a file with `declare(strict_types=1)`, use `VarExport::withDefaults(targetStrictTypes: true)`. Pass `false` for a file with weak typing. A mismatch raises `ExportException` during export, including for closures inside nested arrays. Capturing a closure as a value remains unsupported. The exception context includes `source_strict_types` and `target_strict_types`. With the default `null`, the target mode is unknown until loading. The generated expression always checks the actual mode when loaded. For a custom chain, pass the same option to `new ClosureExporter(targetStrictTypes: true)`.
 
 `withDefaults()` installs these public exporters in order:
 
@@ -124,11 +126,19 @@ It rejects behavior that cannot be reproduced safely in a generated file, includ
 - `eval`, include/require, PHP mode switches, nonportable external `declare` directives, magic constants and direct references to the file-specific `__COMPILER_HALT_OFFSET__` (including `constant()` and `defined()` lookups with literal names, concatenations, simple statically resolvable conditionals, array offsets, or names identifiable from captures and unpacked arguments), nested named declarations, unresolved unqualified namespace-fallback symbols and ambiguous unqualified function calls with both a global and a namespaced target, runtime user constants, and functions defined only in the provider source file;
 - missing, structurally changed, ambiguous, or invalid source.
 
-Checks for file-dependent constant names are conservative: a matching initial capture can cause rejection even if later reassigned. Names obtained only at runtime (including indirect callable invocations) are not statically verified and must not refer to file-dependent constants.
+The same portability check applies to a direct constant reference and to a known name passed to `constant()` or `defined()`. It rejects both `__COMPILER_HALT_OFFSET__` and user constants defined at export time, including those created with `define()`.
+
+The check follows string byte offsets (including negative indexes), interpolation, concatenation of scalars and `null`, and simple conditions using negation, strict scalar comparisons and short-circuit AND/OR. It follows captured array elements and argument spreads, including empty spreads. A local array reference can supply a known initial value. An unrelated reference or unknown value does not prevent checking another known element. A dynamic key or spread can still make the selection uncertain. For `??` the check follows the fallback on a missing array element, a missing string byte, or an offset on a known null, boolean, integer or float.
+
+The check also follows unary `+` and `-` on known numeric values, including numeric strings. A reference to a missing array element starts as `null`. In a read-only arrow function, a variable missing from the reflected captures can select the fallback of `??`. Parameters and superglobals remain dynamic. In weakly typed source files the check accounts for scalar arguments converted to string, including unpacked arguments.
+
+A matching initial capture can cause rejection even if later reassigned. Names obtained only at runtime (including indirect callable invocations) are not statically verified and must not refer to file-dependent constants.
 
 Unqualified function and constant names with namespace fallback are resolved at export time and emitted as fully qualified names. Load the provider's relevant dependencies before exporting. If a namespaced function is declared after export but before the original closure first calls it, PHP may select a different function than the restored closure. Matching behavior requires stable name resolution in the source and target environments.
 
 The provider source must not be modified after the runtime closure is created. Capture order is compared for explicit capture lists and for arrow expressions with verified Zend traversal order (including arrays, binary operators, conditionals, unary operators, casts, array access, calls, interpolation and nested closure captures). Other expressions use conservative capture-set matching. PHP Reflection does not expose closure body opcodes, so a body-only edit that preserves the reflected location, signature, and captures cannot be detected safely without executing user code.
+
+On PHP 8.6 a parameter of a nested arrow function shadows the corresponding outer variable during capture discovery. On PHP 8.4 and 8.5 the same read can add a capture to the enclosing arrow. Export follows the running engine. When two expressions on the same line have indistinguishable metadata, put them on separate lines.
 
 When PHP-Parser's literal decoder (including heredoc/nowdoc delimiters and indentation) fails because of a restrictive PCRE backtrack or recursion limit, export retries parsing with a bounded standard limit for that setting only. The previous setting is restored on success or failure. Ordinary syntax errors and unrelated failures are not retried; if parsing still fails, the library rejects the expression. Simple string interpolation offsets are decoded without PCRE, preserving Zend's distinction between integer and string offsets (including the negative integer boundary). Native warnings during parsing are converted to exceptions and the caller's error handler is restored. Custom exporters run outside the retry.
 

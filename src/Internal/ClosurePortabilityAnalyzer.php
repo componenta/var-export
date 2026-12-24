@@ -20,6 +20,7 @@ use PhpParser\Node\Stmt\ClassLike;
 use PhpParser\Node\Stmt\Function_;
 use PhpParser\Node\Stmt\InlineHTML;
 use PhpParser\Node\Stmt\Static_;
+use PhpParser\NodeFinder;
 use PhpParser\NodeVisitorAbstract;
 use ReflectionFunction;
 
@@ -31,10 +32,13 @@ final class ClosurePortabilityAnalyzer extends NodeVisitorAbstract
     /** @var list<array<array-key, mixed>> */
     private array $captureScopes = [];
 
+    private ?ArrowFunction $reflectedArrow = null;
+
     /** @param array<array-key, mixed> $captures */
     public function __construct(
         private readonly string $filename,
         private readonly int $line,
+        private readonly bool $sourceUsesStrictTypes,
         private readonly array $captures = [],
     ) {
     }
@@ -81,11 +85,16 @@ final class ClosurePortabilityAnalyzer extends NodeVisitorAbstract
 
         if ($node instanceof FuncCall && $node->name instanceof Name) {
             $node->name = $this->resolveFunction($node->name, $node);
-            if (in_array(strtolower($node->name->toString()), ['constant', 'defined'], true)) {
-                $captures = $this->captureScopes[array_key_last($this->captureScopes)] ?? [];
-                if (ClosureHaltOffsetLookup::matches($node, $captures)) {
-                    throw $this->failure('__COMPILER_HALT_OFFSET__ is source-context dependent', $node);
-                }
+            if ($this->reflectedArrow !== null && count($this->captureScopes) === 1
+                && ClosureConstantLookup::parameterName($node) !== null
+            ) {
+                $this->resolveMissingCaptures($this->reflectedArrow);
+                $this->reflectedArrow = null;
+            }
+            $captures = $this->captureScopes[array_key_last($this->captureScopes)] ?? [];
+            $name = ClosureConstantLookup::name($node, $captures, $this->sourceUsesStrictTypes);
+            if ($name !== null) {
+                $this->assertPortableConstant($name, $node);
             }
         }
 
@@ -109,6 +118,7 @@ final class ClosurePortabilityAnalyzer extends NodeVisitorAbstract
     {
         if ($this->captureScopes === []) {
             $captures = $this->captures;
+            $this->reflectedArrow = $node instanceof ArrowFunction ? $node : null;
         } else {
             $captures = $this->captureScopes[array_key_last($this->captureScopes)];
             if ($node instanceof ClosureNode) {
@@ -131,6 +141,31 @@ final class ClosurePortabilityAnalyzer extends NodeVisitorAbstract
         }
 
         $this->captureScopes[] = $captures;
+    }
+
+    // Only the reflected arrow has a complete capture list. A missing quiet
+    // read behaves like null unless the expression can first write a local.
+    private function resolveMissingCaptures(ArrowFunction $arrow): void
+    {
+        $finder = new NodeFinder();
+        if ($finder->findFirstInstanceOf($arrow->expr, Node\Expr\BinaryOp\Coalesce::class) === null) {
+            return;
+        }
+
+        $write = $finder->findFirst($arrow->expr, static function (Node $node): bool {
+            if ($node instanceof Node\Expr\CallLike) {
+                return !$node instanceof FuncCall || ClosureConstantLookup::parameterName($node) === null;
+            }
+
+            return $node instanceof Node\Expr\Assign || $node instanceof Node\Expr\AssignRef
+                || $node instanceof Node\Expr\AssignOp
+                || $node instanceof Node\Expr\PreInc || $node instanceof Node\Expr\PostInc
+                || $node instanceof Node\Expr\PreDec || $node instanceof Node\Expr\PostDec;
+        });
+        if ($write === null) {
+            $names = ClosureBodyMetadataMatcher::arrowCaptureNames($arrow, includeOptional: true);
+            $this->captureScopes[0] += array_fill_keys($names, null);
+        }
     }
 
     private function resolveFunction(Name $name, Node $node): FullyQualified
@@ -175,15 +210,12 @@ final class ClosurePortabilityAnalyzer extends NodeVisitorAbstract
 
     private function resolveConstant(Name $name, Node $node): Name
     {
-        if ($name->toString() === '__COMPILER_HALT_OFFSET__') {
-            throw $this->failure('__COMPILER_HALT_OFFSET__ is source-context dependent', $node);
-        }
-
         if (in_array(strtolower($name->toString()), ['true', 'false', 'null'], true)) {
             return $name;
         }
 
         $resolved = $this->resolvedName($name, false);
+        $this->assertPortableConstant($resolved, $node);
         if (self::hasNamespaceFallback($name) && !defined($resolved)) {
             throw $this->failure(
                 sprintf('unresolved unqualified constant "%s" has namespace fallback semantics', $name),
@@ -191,16 +223,22 @@ final class ClosurePortabilityAnalyzer extends NodeVisitorAbstract
             );
         }
 
-        $this->userConstants ??= RuntimeUserConstants::names();
+        return new FullyQualified($resolved);
+    }
 
-        if (RuntimeUserConstants::contains($this->userConstants, $resolved)) {
+    private function assertPortableConstant(string $name, Node $node): void
+    {
+        if (ltrim($name, '\\') === '__COMPILER_HALT_OFFSET__') {
+            throw $this->failure('__COMPILER_HALT_OFFSET__ is source-context dependent', $node);
+        }
+
+        $this->userConstants ??= RuntimeUserConstants::names();
+        if (RuntimeUserConstants::contains($this->userConstants, $name)) {
             throw $this->failure(
-                sprintf('runtime user-defined constant "%s" is not portable', $resolved),
+                sprintf('runtime user-defined constant "%s" is not portable', $name),
                 $node,
             );
         }
-
-        return new FullyQualified($resolved);
     }
 
     private function resolvedName(Name $name, bool $function): string

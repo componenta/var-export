@@ -24,7 +24,7 @@ final class ClosureExporter implements VarExportInterface, VarExportAwareInterfa
     private readonly ClosureSourceResolver $sourceResolver;
     private readonly ClosureExpressionBuilder $expressionBuilder;
 
-    public function __construct()
+    public function __construct(private readonly ?bool $targetStrictTypes = null)
     {
         $this->sourceResolver = new ClosureSourceResolver();
         $this->expressionBuilder = new ClosureExpressionBuilder();
@@ -52,10 +52,18 @@ final class ClosureExporter implements VarExportInterface, VarExportAwareInterfa
         $reflection = new ReflectionFunction($var);
         $this->validateReflection($reflection);
         [$node, $sourceUsesStrictTypes] = $this->sourceResolver->resolve($reflection);
+        if ($this->targetStrictTypes !== null && $this->targetStrictTypes !== $sourceUsesStrictTypes) {
+            throw ExportException::strictTypesMismatch(
+                $sourceUsesStrictTypes,
+                $reflection->getFileName() ?: null,
+                $reflection->getStartLine() ?: null,
+            );
+        }
 
         new NodeTraverser(new ClosurePortabilityAnalyzer(
             $reflection->getFileName() ?: 'unknown',
             $reflection->getStartLine() ?: 1,
+            $sourceUsesStrictTypes,
             $reflection->getClosureUsedVariables(),
         ))->traverse([$node]);
         $this->assertNoByReferenceCaptures($node, $reflection);

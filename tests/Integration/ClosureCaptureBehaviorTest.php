@@ -239,7 +239,7 @@ it('preserves Zend capture metadata across nested arrow parameter shadowing', fu
     'existing shadowed variable' => [
         '$shadow = 19;',
         'static fn (): \Closure => static fn (int $shadow): int => $shadow + 1',
-        ['shadow' => 19],
+        PHP_VERSION_ID >= 80600 ? [] : ['shadow' => 19],
         [[], [7]],
         8,
     ],
@@ -253,14 +253,14 @@ it('preserves Zend capture metadata across nested arrow parameter shadowing', fu
     'shadowed parameter and independent capture' => [
         '$shadow = 19; $captured = 40;',
         'static fn (): \Closure => static fn (int $shadow): int => $shadow + $captured',
-        ['shadow' => 19, 'captured' => 40],
+        PHP_VERSION_ID >= 80600 ? ['captured' => 40] : ['shadow' => 19, 'captured' => 40],
         [[], [2]],
         42,
     ],
     'deeply nested parameter shadowing' => [
         '$shadow = 19; $captured = 40;',
         'static fn (): \Closure => static fn (int $shadow): \Closure => static fn (int $shadow): int => $shadow + $captured',
-        ['shadow' => 19, 'captured' => 40],
+        PHP_VERSION_ID >= 80600 ? ['captured' => 40] : ['shadow' => 19, 'captured' => 40],
         [[], [10], [2]],
         42,
     ],
@@ -286,6 +286,39 @@ it('preserves Zend capture metadata across nested arrow parameter shadowing', fu
         8,
     ],
 ]);
+
+it('never substitutes a same-line arrow when a nested parameter shadows a later capture', function (string $other): void {
+    $path = createTemporaryPhpFile(
+        'componenta-shadow-order-',
+        '<?php declare(strict_types=1); $a = 11; $b = 22; return ['
+        . 'static fn () => [(static fn ($a) => $a)(3), $b, $a], static fn () => ' . $other . '];',
+    );
+
+    try {
+        $pair = require $path;
+        if (!is_array($pair) || !($pair[0] ?? null) instanceof Closure || !($pair[1] ?? null) instanceof Closure) {
+            throw new LogicException('Expected two arrow functions.');
+        }
+
+        $exporter = VarExport::withDefaults();
+        $first = (new ReflectionFunction($pair[0]))->getClosureUsedVariables();
+        $second = (new ReflectionFunction($pair[1]))->getClosureUsedVariables();
+        expect($pair[0]())->toBe([3, 22, 11]);
+
+        foreach ([$pair[0], $pair[1]] as $original) {
+            if ($first === $second) {
+                expect(fn (): string => $exporter->export($original))->toThrow(ExportException::class, 'found 2');
+            } else {
+                $restored = evaluateClosureExpression($exporter->export($original));
+                expect($restored())->toBe($original())
+                    ->and((new ReflectionFunction($restored))->getClosureUsedVariables())
+                    ->toBe((new ReflectionFunction($original))->getClosureUsedVariables());
+            }
+        }
+    } finally {
+        unlink($path);
+    }
+})->with(['[0, $b, $a]', '[0, $a, $b]']);
 
 it('disambiguates same-line closures by the order of explicit captures', function (): void {
     $path = createTemporaryPhpFile(

@@ -28,13 +28,14 @@ final readonly class VarExport
         $this->exporters = $boundExporters;
     }
 
-    public static function withDefaults(): self
+    /** A known target mode lets the exporter reject incompatible closures before publication. */
+    public static function withDefaults(?bool $targetStrictTypes = null): self
     {
         return new self(
             new ScalarExporter(),
             new ArrayExporter(),
             new EnumExporter(),
-            new ClosureExporter(),
+            new ClosureExporter($targetStrictTypes),
         );
     }
 

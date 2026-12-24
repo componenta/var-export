@@ -119,19 +119,13 @@ return (static function () {
             }
             return false;
         })() !== %s) {
-            throw new \Componenta\VarExport\Exception\ExportException(
-                'Closure strict_types mode does not match the generated PHP file.',
-                [
-                    'source_strict_types' => %s,
-                    'target_strict_types' => !%s,
-                ],
-            );
+            throw \Componenta\VarExport\Exception\ExportException::strictTypesMismatch(%s, __FILE__, __LINE__);
         }
 
         return null;
     }
 })();
-PHP, $sourceMode, $sourceMode, $sourceMode));
+PHP, $sourceMode, $sourceMode));
         $return = $statements[0] ?? null;
 
         if (

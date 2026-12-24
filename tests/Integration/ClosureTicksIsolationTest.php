@@ -152,7 +152,7 @@ it('preserves tick-free closures when external tick directives do not affect the
     'nested declaration scoped to previous block' => ['declare(ticks=0) { declare(ticks=1); $unused = 1; } return {closure};'],
 ]);
 
-it('rejects a closure affected by an enclosing scoped tick declaration', function (): void {
+it('rejects an enclosing scoped tick declaration regardless of native tick inheritance', function (): void {
     $path = createTemporaryPhpFile(
         'componenta-active-scoped-ticks-',
         "<?php\ndeclare(strict_types=1);\ndeclare(ticks=1) {\n"
@@ -162,8 +162,12 @@ it('rejects a closure affected by an enclosing scoped tick declaration', functio
     try {
         $original = requireClosureFile($path);
         $result = invokeWithTicks($original);
-        expect($result[0])->toBe(42)
-            ->and($result[1])->toBeGreaterThan(0);
+        expect($result[0])->toBe(42);
+        if (PHP_VERSION_ID >= 80600) {
+            expect($result[1])->toBe(0);
+        } else {
+            expect($result[1])->toBeGreaterThan(0);
+        }
 
         $caught = null;
         try {

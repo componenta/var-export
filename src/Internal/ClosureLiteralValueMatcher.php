@@ -37,35 +37,77 @@ final class ClosureLiteralValueMatcher
         }
 
         if ($expression instanceof UnaryMinus || $expression instanceof UnaryPlus) {
-            $inner = self::evaluate($expression->expr);
-            if (!$inner['verifiable'] || !is_int($inner['value']) && !is_float($inner['value'])) {
-                return ['verifiable' => false, 'value' => null];
-            }
+            $number = self::signedNumber($expression, self::evaluate($expression->expr)['value']);
 
-            return [
-                'verifiable' => true,
-                'value' => $expression instanceof UnaryMinus ? -$inner['value'] : +$inner['value'],
-            ];
+            return ['verifiable' => $number !== null, 'value' => $number['value'] ?? null];
         }
 
-        if (!$expression instanceof Array_) {
-            return ['verifiable' => false, 'value' => null];
+        $array = $expression instanceof Array_ ? self::arrayValue($expression) : null;
+
+        return ['verifiable' => $array !== null, 'value' => $array];
+    }
+
+    /** @return array{value: int|float}|null */
+    public static function signedNumber(UnaryMinus|UnaryPlus $expression, mixed $value): ?array
+    {
+        if (!is_int($value) && !is_float($value)) {
+            return null;
         }
 
+        return ['value' => $expression instanceof UnaryMinus ? -$value : $value];
+    }
+
+    /** @return array{value: mixed}|null */
+    public static function literalValue(Node\Expr $node): ?array
+    {
+        $literal = self::evaluate($node);
+
+        return $literal['verifiable'] ? ['value' => $literal['value']] : null;
+    }
+
+    /**
+     * Reflection metadata admits literals only. File-dependent lookups can
+     * additionally inspect unpacked arrays and the initial values of local references.
+     *
+     * @param (\Closure(Node\Expr, bool): ?array{value: mixed})|null $resolve
+     * @return array<mixed>|null
+     */
+    public static function arrayValue(Array_ $expression, ?\Closure $resolve = null): ?array
+    {
         $value = [];
         foreach ($expression->items as $item) {
-            if ($item === null || $item->unpack || $item->byRef) {
-                return ['verifiable' => false, 'value' => null];
+            if ($item === null || ($resolve === null && ($item->byRef || $item->unpack))) {
+                return null;
             }
 
-            $itemValue = self::evaluate($item->value);
-            if (!$itemValue['verifiable']) {
-                return ['verifiable' => false, 'value' => null];
+            $itemValue = $resolve === null
+                ? self::literalValue($item->value)
+                : $resolve($item->value, $item->byRef);
+            if ($itemValue === null) {
+                return null;
+            }
+
+            if ($item->unpack) {
+                if (!is_array($itemValue['value'])) {
+                    return null;
+                }
+
+                foreach ($itemValue['value'] as $key => $element) {
+                    if (is_string($key)) {
+                        $value[$key] = $element;
+                    } elseif (array_key_exists(PHP_INT_MAX, $value)) {
+                        return null;
+                    } else {
+                        $value[] = $element;
+                    }
+                }
+
+                continue;
             }
 
             if ($item->key === null) {
                 if (array_key_exists(PHP_INT_MAX, $value)) {
-                    return ['verifiable' => false, 'value' => null];
+                    return null;
                 }
 
                 $value[] = $itemValue['value'];
@@ -73,20 +115,20 @@ final class ClosureLiteralValueMatcher
                 continue;
             }
 
-            $key = self::evaluate($item->key);
-            if (!$key['verifiable']) {
-                return ['verifiable' => false, 'value' => null];
+            $key = $resolve === null ? self::literalValue($item->key) : $resolve($item->key, false);
+            if ($key === null) {
+                return null;
             }
 
             $index = self::normalizeArrayKey($key['value']);
             if ($index === null) {
-                return ['verifiable' => false, 'value' => null];
+                return null;
             }
 
             $value[$index] = $itemValue['value'];
         }
 
-        return ['verifiable' => true, 'value' => $value];
+        return $value;
     }
 
     /** Normalize keys without lossy conversions or native diagnostics. */

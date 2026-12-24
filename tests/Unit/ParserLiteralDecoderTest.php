@@ -219,8 +219,7 @@ it('does not mistake an assertion or an unrelated type error for the known decod
         public function parse(string $code, ?ErrorHandler $errorHandler = null): ?array
         {
             ++$this->calls;
-            // The current attempt itself leaves a PCRE resource error.
-            preg_match('/(*NO_JIT)a+/', 'aaa');
+            simulateBacktrackLimit();
 
             throw $this->failure;
         }
@@ -269,7 +268,7 @@ it('propagates a parser warning with exact diagnostics and restores the surround
         public function parse(string $code, ?ErrorHandler $errorHandler = null): array
         {
             ++$this->calls;
-            preg_match('/(*NO_JIT)a+/', 'aaa');
+            simulateBacktrackLimit();
             file_get_contents('php://componenta-invalid-parser-stream');
 
             return [];
@@ -291,6 +290,11 @@ it('propagates a parser warning with exact diagnostics and restores the surround
     });
 
     try {
+        // The first native message for an invalid stream changed in PHP 8.6.
+        file_get_contents('php://componenta-invalid-parser-stream');
+        $native = $diagnostics[0] ?? throw new LogicException('Expected a native stream warning.');
+        $diagnostics = [];
+
         $caught = null;
         try {
             ParserLiteralDecoder::parse($parser, '<?php');
@@ -305,7 +309,7 @@ it('propagates a parser warning with exact diagnostics and restores the surround
         expect($caught->getSeverity())->toBe(E_WARNING)
             ->and($caught->getCode())->toBe(0)
             ->and($caught->getFile())->toBe(__FILE__)
-            ->and($caught->getMessage())->toContain('Invalid php:// URL specified')
+            ->and([$caught->getSeverity(), $caught->getMessage()])->toBe($native)
             ->and($parser->calls)->toBe(1)
             ->and($diagnostics)->toBe([])
             ->and(ini_get('pcre.backtrack_limit'))->toBe('0');
@@ -319,3 +323,10 @@ it('propagates a parser warning with exact diagnostics and restores the surround
         }
     }
 });
+
+function simulateBacktrackLimit(): void
+{
+    if (preg_match('/(*NO_JIT)a+/', 'aaa') !== false || preg_last_error() !== PREG_BACKTRACK_LIMIT_ERROR) {
+        throw new LogicException('Expected the parser attempt to exhaust the PCRE backtrack limit.');
+    }
+}

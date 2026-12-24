@@ -47,6 +47,7 @@ it('preserves array contents pointer and append behavior or rejects a nonportabl
     $rejected = 0;
 
     for ($case = 0; $case < 500; ++$case) {
+        /** @var array<int|string, int> $source */
         $source = [];
         $steps = $random->getInt(0, 25);
         for ($step = 0; $step < $steps; ++$step) {

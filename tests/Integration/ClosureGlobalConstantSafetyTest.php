@@ -111,6 +111,78 @@ it('rejects a user constant even when only the case of its namespace differs', f
     }
 });
 
+it('rejects statically known runtime user constants in builtin lookups', function (
+    string $call,
+    int|bool $expected,
+): void {
+    $name = 'ComponentaLookup' . bin2hex(random_bytes(8)) . '\VALUE';
+    define($name, 37);
+    $literal = var_export($name, true);
+    $source = '<?php declare(strict_types=1); $name = ' . $literal . '; '
+        . 'return static fn () => ' . str_replace('NAME_LITERAL', $literal, $call) . ';';
+    $path = createTemporaryPhpFile('componenta-constant-lookup-', $source);
+
+    try {
+        $original = requireClosureFile($path);
+        expect($original())->toBe($expected)
+            ->and(fn (): string => VarExport::withDefaults()->export($original))
+            ->toThrow(ExportException::class, 'runtime user-defined constant');
+    } finally {
+        unlink($path);
+    }
+})->with([
+    'constant literal' => ['constant(NAME_LITERAL)', 37],
+    'defined literal' => ['defined(NAME_LITERAL)', true],
+    'named captured value' => ['\constant(name: $name)', 37],
+    'unpacked argument' => ['DeFiNeD(...["constant_name" => $name])', true],
+    'normalized name' => ['constant("\\\\" . $name)', 37],
+]);
+
+it('checks scalar constant names using the source strictness', function (string $call, int|bool $expected, int $strict): void {
+    // Keep numeric and empty constant names out of the parent process.
+    $runner = createTemporaryPhpFile(
+        'componenta-coercion-',
+        "<?php declare(strict_types={$strict}); require " . var_export(dirname(__DIR__, 2) . '/vendor/autoload.php', true) . '; '
+        . '$number = 123; $fn = static fn () => ' . $call . '; '
+        . <<<'PHP'
+define('123', 37);
+define('1', 37);
+define('', 37);
+define('1.25', 37);
+try {
+    echo json_encode($fn(), JSON_THROW_ON_ERROR);
+} catch (TypeError) {
+    echo 'type error';
+}
+try {
+    \Componenta\VarExport\VarExport::withDefaults()->export($fn);
+} catch (\Componenta\VarExport\Exception\ExportException $error) {
+    if (!str_contains($error->getMessage(), 'runtime user-defined constant')) {
+        throw $error;
+    }
+    echo ' rejected';
+}
+PHP,
+    );
+
+    try {
+        $process = new Process(phpSubprocessCommand($runner), timeout: 30);
+        $process->run();
+        expect($process->getErrorOutput())->toBe('')
+            ->and($process->getExitCode())->toBe(0)
+            ->and($process->getOutput())->toBe($strict === 1 ? 'type error' : json_encode($expected, JSON_THROW_ON_ERROR) . ' rejected');
+    } finally {
+        unlink($runner);
+    }
+})->with([
+    'integer literal' => ['constant(123)', 37],
+    'integer capture' => ['defined($number)', true],
+    'unpacked integer' => ['constant(...[123])', 37],
+    'named boolean' => ['defined(constant_name: true)', true],
+    'empty name' => ['constant(false)', 37],
+    'float' => ['constant(1.25)', 37],
+])->with([0, 1]);
+
 it('does not evaluate stale constant expressions in the exporting process', function (string $location): void {
     // The unique name makes this test independent of execution order. Unlike
     // subprocess tests, this also exercises the source mutated by Pest.

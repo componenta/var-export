@@ -30,6 +30,8 @@ use ReflectionReference;
 /** @internal */
 final class ClosureBodyMetadataMatcher
 {
+    private const bool NESTED_ARROW_PARAMETERS_SHADOW_CAPTURES = PHP_VERSION_ID >= 80600;
+
     public static function matches(ClosureNode|ArrowFunction $node, ReflectionFunction $reflection): bool
     {
         return self::nodeIsGenerator($node) === $reflection->isGenerator()
@@ -135,9 +137,21 @@ final class ClosureBodyMetadataMatcher
                 && ($node->dim === null || self::collectKnownCaptureOrder($node->dim, $names));
         }
 
+        if ($node instanceof ArrowFunction && self::NESTED_ARROW_PARAMETERS_SHADOW_CAPTURES) {
+            // A shadowed read no longer reserves a position in the outer
+            // capture list. A later outer read may still capture that name.
+            $nested = [];
+            if (!self::collectKnownCaptureOrder($node->expr, $nested)) {
+                return false;
+            }
+
+            self::excludeParameters($node, $nested);
+            $names += $nested;
+
+            return true;
+        }
+
         if ($node instanceof ArrowFunction || $node instanceof Empty_) {
-            // Zend discovers captures in nested arrow bodies before
-            // excluding parameters of the enclosing arrow.
             return self::collectKnownCaptureOrder($node->expr, $names);
         }
 
@@ -269,7 +283,7 @@ final class ClosureBodyMetadataMatcher
     }
 
     /** @return list<string> */
-    private static function arrowCaptureNames(ArrowFunction $node, bool $includeOptional = false): array
+    public static function arrowCaptureNames(ArrowFunction $node, bool $includeOptional = false): array
     {
         $names = [];
         self::collectReadVariableNames($node->expr, $names, $includeOptional);
@@ -288,16 +302,22 @@ final class ClosureBodyMetadataMatcher
             unset($names[$automaticGlobal]);
         }
 
-        foreach ($node->params as $parameter) {
-            if ($parameter->var instanceof Variable && is_string($parameter->var->name)) {
-                unset($names[$parameter->var->name]);
-            }
-        }
+        self::excludeParameters($node, $names);
 
         $names = array_keys($names);
         sort($names);
 
         return $names;
+    }
+
+    /** @param array<string, true> $names */
+    private static function excludeParameters(ArrowFunction $node, array &$names): void
+    {
+        foreach ($node->params as $parameter) {
+            if ($parameter->var instanceof Variable && is_string($parameter->var->name)) {
+                unset($names[$parameter->var->name]);
+            }
+        }
     }
 
     /**
@@ -380,16 +400,11 @@ final class ClosureBodyMetadataMatcher
         }
 
         if ($node instanceof ArrowFunction) {
-            if ($includeOptional) {
-                // Zend scans nested arrow bodies when discovering implicit
-                // captures in the enclosing arrow, even for reads shadowed
-                // by a nested parameter. Only the enclosing arrow's own
-                // parameters are excluded from its possible capture set.
+            if ($includeOptional && !self::NESTED_ARROW_PARAMETERS_SHADOW_CAPTURES) {
+                // PHP 8.4 and 8.5 can capture a shadowed name if it exists.
                 self::collectReadVariableNames($node->expr, $names, true);
             } else {
-                // A nested parameter supplies its own value, so its reads
-                // do not require the enclosing arrow to capture that name.
-                foreach (self::arrowCaptureNames($node) as $name) {
+                foreach (self::arrowCaptureNames($node, $includeOptional) as $name) {
                     $names[$name] = true;
                 }
             }

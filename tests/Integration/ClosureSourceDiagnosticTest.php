@@ -394,6 +394,36 @@ it('rejects an anonymous lexical owner substituted for a named class after closu
     }
 });
 
+it('rejects a nested closure before writing to a known incompatible target', function (bool $strict): void {
+    $provider = createTemporaryPhpFile(
+        'componenta-known-target-',
+        '<?php declare(strict_types=' . (int) $strict . ");\nreturn static fn (): int => 42;",
+    );
+    $artifact = null;
+
+    try {
+        $closure = requireClosureFile($provider);
+        $target = VarExport::withDefaults(targetStrictTypes: !$strict);
+        $error = sourceDiagnostic(static fn () => $target->export(['typecast' => ['value' => $closure]]));
+        expect($error->context)->toBe(['source_strict_types' => $strict, 'target_strict_types' => !$strict])
+            ->and($error->getFile())->toBe($provider)
+            ->and($error->getLine())->toBe(2)
+            ->and($error->getMessage())->toContain('strict_types');
+
+        $expression = VarExport::withDefaults(targetStrictTypes: $strict)->export($closure);
+        $artifact = createTemporaryPhpFile(
+            'componenta-matching-target-',
+            '<?php declare(strict_types=' . (int) $strict . '); return ' . $expression . ';',
+        );
+        expect(requireClosureFile($artifact)())->toBe(42);
+    } finally {
+        unlink($provider);
+        if ($artifact !== null) {
+            unlink($artifact);
+        }
+    }
+})->with([false, true]);
+
 it('reports both original and target strict-types modes on an incompatible generated file', function (
     bool $strict,
 ): void {

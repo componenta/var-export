@@ -215,7 +215,7 @@ function recheckMutations(string $manifestPath): int
     return $score >= 90.0 ? 0 : 1;
 }
 
-if ($argc !== 2) {
+if (!isset($argv) || count($argv) !== 2) {
     fwrite(STDERR, "Usage: php tools/recheck-mutations.php <manifest.json>\n");
     exit(2);
 }

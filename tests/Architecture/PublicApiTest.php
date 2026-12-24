@@ -33,14 +33,20 @@ it('exposes the library exception marker as a Throwable contract', function (): 
         ->toContain(\Throwable::class);
 });
 
-it('exposes four default exporter capabilities and a zero-argument factory', function (): void {
+it('exposes four default exporters and an optional target strictness', function (): void {
+    $factory = new ReflectionMethod(VarExport::class, 'withDefaults');
+    $target = $factory->getParameters()[0];
+
     expect(new ScalarExporter())->toBeInstanceOf(VarExportInterface::class)
         ->and(new EnumExporter())->toBeInstanceOf(VarExportInterface::class)
         ->and(new ArrayExporter())->toBeInstanceOf(VarExportInterface::class)
         ->toBeInstanceOf(VarExportAwareInterface::class)
         ->and(new ClosureExporter())->toBeInstanceOf(VarExportInterface::class)
         ->toBeInstanceOf(VarExportAwareInterface::class)
-        ->and(new ReflectionMethod(VarExport::class, 'withDefaults')->getNumberOfParameters())->toBe(0);
+        ->and($factory->getNumberOfParameters())->toBe(1)
+        ->and($target->getName())->toBe('targetStrictTypes')
+        ->and((string) $target->getType())->toBe('?bool')
+        ->and($target->getDefaultValue())->toBeNull();
 });
 
 it('declares the agreed constructor, factory and exporter method signatures', function (): void {

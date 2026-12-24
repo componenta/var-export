@@ -63,6 +63,16 @@ class ExportException extends Exception implements ExceptionInterface
         );
     }
 
+    public static function strictTypesMismatch(bool $sourceStrictTypes, ?string $filename, ?int $line): self
+    {
+        return new self(
+            'Closure strict_types mode does not match the generated PHP file.',
+            ['source_strict_types' => $sourceStrictTypes, 'target_strict_types' => !$sourceStrictTypes],
+            $filename,
+            $line,
+        );
+    }
+
     public static function nonPortableClosure(
         string $reason,
         ?string $filename = null,
