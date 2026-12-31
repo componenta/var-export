@@ -14,6 +14,10 @@ use PhpParser\Node\Scalar\InterpolatedString;
 use PhpParser\Node\Scalar\String_;
 use PhpParser\PrettyPrinter\Standard;
 
+use function implode;
+use function strtr;
+use function substr;
+
 /**
  * Preserve runtime documentation on the exported closure and source
  * documentation attached directly to nested closure expressions. The

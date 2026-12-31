@@ -4,6 +4,9 @@ declare(strict_types=1);
 
 namespace Componenta\VarExport;
 
+use function preg_match;
+use function strtr;
+
 final readonly class ScalarExporter implements VarExportInterface
 {
     public function export(mixed $var): ?string
